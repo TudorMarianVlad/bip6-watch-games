@@ -607,6 +607,9 @@ function art() {
   add('btn_bench', button(104, 48, C.blue, 'BENCH', team))
   add('btn_join', button(104, 48, C.blue, 'JOIN', team))
   add('btn_feed_s', button(104, 48, C.orange, 'FEED', team))
+  // creature details: 2-tap release, same button style as TEAM/FEED/BACK
+  add('btn_release', button(88, 40, C.red, 'RELEASE'))
+  add('btn_release_sure', button(88, 40, C.gold, 'SURE?'))
   // settings switches
   add('tgl_on', button(92, 44, C.green, 'ON'))
   add('tgl_off', button(92, 44, C.off, 'OFF', { textColor: 0xb0a8d0 }))
@@ -635,6 +638,7 @@ function art() {
   const white = { top: 0xffffff, bottom: 0xc8c0ff, side: 0x4a3f8c }
   add('t_logo', title('WRISTLINGS', 4.5, gold))
   add('t_team', title('TEAM', 4, white))
+  add('t_swap', title('SWAP!', 4, gold))
   add('t_book', title('BOOK', 4, white))
   add('t_catch', title('CATCH!', 4.5, gold))
   add('t_evolution', title('EVOLUTION', 3.75, gold))

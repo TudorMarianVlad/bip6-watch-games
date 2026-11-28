@@ -1694,8 +1694,12 @@ function shownMon() {
 function activeMon() {
   return monById(st.party[B.pIdx])
 }
+// round-robin: start just after `skip`, so a faint doesn't always call the same mate
 function nextHealthy(skip) {
-  for (let i = 0; i < st.party.length; i++) {
+  const n = st.party.length
+  if (!n) return -1
+  for (let k = 1; k <= n; k++) {
+    const i = (skip + k + n) % n
     const m = monById(st.party[i])
     if (i !== skip && m && m.hp >= 1) return i
   }
@@ -1958,7 +1962,7 @@ function buildBattle() {
   })
   u.catchBtn = mkArtButton(36, 368, 'btn_catch', tryCatch, { badge: true })
   u.catchBtn.offFn = () => toast(B.busy ? '...' : 'No charms left: walk to find more', GOLD)
-  u.swapBtn = mkArtButton(144, 368, 'btn_swap', () => act('swap'))
+  u.swapBtn = mkArtButton(144, 368, 'btn_swap', openSwap)
   u.runBtn = mkArtButton(250, 368, 'btn_run', run)
   // floating damage numbers, above the sprites and panels
   const mkPop = (x, y) => {
@@ -1970,6 +1974,7 @@ function buildBattle() {
   }
   u.pop = { e: mkPop(ENEMY_POS.x + 4, ENEMY_POS.y + 30), p: mkPop(PLAYER_POS.x - 4, PLAYER_POS.y + 20) }
   buildStatsOverlay()
+  buildSwapOverlay()
   // both creatures slide in when the battle starts
   if (!B.entered) {
     B.entered = true
@@ -2045,6 +2050,13 @@ function moodText(m) {
   return ['mood: normal', DIM]
 }
 
+function wildCatchText(e) {
+  if (e.boss) return ['NO CATCH', RED]
+  const lo = pct(catchChance(e, 0))
+  const hi = pct(catchChance(e, CATCH_PERFECT))
+  return ['CATCH ' + (lo === hi ? hi : lo + '-' + hi), GOLD]
+}
+
 function openStats() {
   const o = screen.ui.stats
   if (!o || B.busy) return
@@ -2070,7 +2082,7 @@ function openStats() {
       const theirs = stats[1 - c][r[1]]
       setTextColor(col.vals[i], !hidden && known && mine > theirs ? GREEN : hidden ? DIM : WHITE)
     })
-    const md = c === 0 ? moodText(m) : ['', DIM]
+    const md = c === 0 ? moodText(m) : wildCatchText(m)
     setText(col.mood, md[0])
     setTextColor(col.mood, md[1])
   })
@@ -2079,6 +2091,71 @@ function openStats() {
 
 function closeStats() {
   const o = screen.ui.stats
+  o.ws.forEach((w) => setVisible(w, false))
+  o.open = false
+}
+
+// ---------- swap overlay: the two benched mates, in the same row style as TEAM ----------
+function buildSwapOverlay() {
+  const u = screen.ui
+  const o = (u.swapMenu = { ws: [], open: false, rows: [], choices: [] })
+  const add = (w) => {
+    o.ws.push(w)
+    return w
+  }
+  add(mkRect(0, 0, W, H, INK, 0))
+  add(mkArt(20, 20, 'pnl_big'))
+  add(mkArtC(18, 't_swap'))
+  for (let i = 0; i < PARTY_MAX - 1; i++) {
+    const y = 92 + i * 96
+    const row = { y }
+    add(mkArt(32, y, 'pnl_row'))
+    row.img = add(mkImg(40, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
+    row.dot = add(mkRect(92, y + 16, 10, 10, WHITE, 5))
+    row.name = add(mkTextS(108, y + 6, 142, 30, 21, WHITE, align.LEFT, ''))
+    row.lv = add(mkText(254, y + 6, 100, 30, 18, LILAC, align.RIGHT, ''))
+    row.bar = mkBar(108, y + 44, 140, 10, GREEN)
+    add(row.bar.bg)
+    add(row.bar.fill)
+    row.hp = add(mkText(254, y + 36, 100, 26, 15, LILAC, align.RIGHT, ''))
+    o.rows.push(row)
+  }
+  add(mkText(40, 336, W - 80, 30, 16, DIM, align.CENTER_H, 'tap a Wristling  ·  outside to cancel'))
+  o.ws.forEach((w) => setVisible(w, false))
+}
+
+function openSwap() {
+  if (B.busy || B.over || B.queue.length) return
+  const choices = []
+  for (let i = 0; i < st.party.length; i++) {
+    if (i === B.pIdx) continue
+    const m = monById(st.party[i])
+    if (m && m.hp >= 1) choices.push(i)
+  }
+  if (!choices.length) return
+  // only one option: don't waste a tap on a menu
+  if (choices.length === 1) return act('swap', choices[0])
+  const o = screen.ui.swapMenu
+  o.choices = choices
+  // show first, then fill in: a hidden widget may not redraw its new content
+  o.ws.forEach((w) => setVisible(w, true))
+  o.open = true
+  choices.forEach((idx, i) => {
+    const r = o.rows[i]
+    const m = monById(st.party[idx])
+    const s = SPECIES[m.sp]
+    const mx = maxHp(m)
+    setSrc(r.img, 'mon/' + m.sp + '_s.png')
+    setRect(r.dot, { color: ELEMENTS[s.el].color })
+    setText(r.name, s.name)
+    setText(r.lv, 'Lv ' + m.lv)
+    setBar(r.bar, m.hp / mx, hpColor(m.hp / mx))
+    setText(r.hp, Math.ceil(m.hp) + '/' + mx)
+  })
+}
+
+function closeSwap() {
+  const o = screen.ui.swapMenu
   o.ws.forEach((w) => setVisible(w, false))
   o.open = false
 }
@@ -2196,8 +2273,10 @@ function act(kind, mvId) {
     const order = pFirst ? [['p', mvId], ['e', eMv]] : [['e', eMv], ['p', mvId]]
     for (const o of order) if (!doMove(o[0], o[1])) break
   } else if (kind === 'swap') {
-    const next = nextHealthy(B.pIdx)
-    if (next < 0) return
+    const next = typeof mvId === 'number' ? mvId : nextHealthy(B.pIdx)
+    if (next < 0 || next === B.pIdx) return
+    const pick = monById(st.party[next])
+    if (!pick || pick.hp < 1) return
     const old = activeMon()
     B.pIdx = next
     B.status.p = null
@@ -2701,19 +2780,14 @@ function buildDetail(arg) {
   const el = ELEMENTS[s.el]
   mkArt(CX - 70, 8, 'plate140')
   mkImg(CX - 64, 12, 'mon/' + m.sp + '.png')
-  // 2-tap RELEASE button in the top-right corner
-  u.relBg = mkRect(282, 16, 92, 34, 0x3a1828, 10)
-  u.relTxt = mkText(282, 16, 92, 34, 15, RED, align.CENTER_H, 'RELEASE')
-  u.relUntil = 0
-  addTap(282, 16, 92, 34, () => {
+  // 2-tap RELEASE button, tucked left so the rounded corner doesn't clip it
+  u.relBtn = mkArtButton(266, 16, 'btn_release', () => {
     if (st.mons.length <= 1) return toast('Keep at least one Wristling', GOLD)
     if (st.party.length <= 1 && st.party[0] === m.id) return toast('Put another in PARTY first', GOLD)
     const t = now()
     if (!u.relUntil || t > u.relUntil) {
       u.relUntil = t + RESET_CONFIRM_MS
-      setRect(u.relBg, { color: RED })
-      setText(u.relTxt, 'SURE?')
-      setTextColor(u.relTxt, WHITE)
+      setArtButton(u.relBtn, true, 'btn_release_sure')
       return
     }
     st.party = st.party.filter((x) => x !== m.id)
@@ -2767,9 +2841,7 @@ function tickDetail(t) {
   const u = screen.ui
   if (u.relUntil && t > u.relUntil) {
     u.relUntil = 0
-    setRect(u.relBg, { color: 0x3a1828 })
-    setText(u.relTxt, 'RELEASE')
-    setTextColor(u.relTxt, RED)
+    setArtButton(u.relBtn, true, 'btn_release')
   }
 }
 
@@ -3535,6 +3607,21 @@ function fireTap(x, y) {
   // the battle stats overlay: any tap closes it
   if (screen.name === 'battle' && screen.ui.stats && screen.ui.stats.open) {
     closeStats()
+    return
+  }
+  // the swap menu: a row picks that Wristling, anywhere else cancels
+  if (screen.name === 'battle' && screen.ui.swapMenu && screen.ui.swapMenu.open) {
+    const o = screen.ui.swapMenu
+    for (let i = 0; i < o.choices.length; i++) {
+      const ry = o.rows[i].y
+      if (x >= 32 && x < 366 && y >= ry && y < ry + 72) {
+        const pick = o.choices[i]
+        closeSwap()
+        act('swap', pick)
+        return
+      }
+    }
+    closeSwap()
     return
   }
   // during battle messages a tap skips the wait
