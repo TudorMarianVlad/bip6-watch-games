@@ -2111,7 +2111,7 @@ function buildSwapOverlay() {
     const row = { y }
     add(mkArt(32, y, 'pnl_row'))
     row.img = add(mkImg(40, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
-    row.dot = add(mkRect(92, y + 16, 10, 10, WHITE, 5))
+    row.dot = add(mkRect(244, y + 16, 10, 10, WHITE, 5))
     row.name = add(mkTextS(108, y + 6, 142, 30, 21, WHITE, align.LEFT, ''))
     row.lv = add(mkText(254, y + 6, 100, 30, 18, LILAC, align.RIGHT, ''))
     row.bar = mkBar(108, y + 44, 140, 10, GREEN)
