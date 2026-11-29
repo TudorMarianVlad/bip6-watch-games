@@ -31,6 +31,7 @@ import { getDeviceInfo } from '@zos/device'
 import { LocalStorage } from '@zos/storage'
 import { Time, Step, HeartRate, Sleep, Weather, Calorie, Pai, Battery, Compass, Vibrator, VIBRATOR_SCENE_SHORT_LIGHT, VIBRATOR_SCENE_SHORT_STRONG, VIBRATOR_SCENE_SHORT_MIDDLE } from '@zos/sensor'
 import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT, GESTURE_UP, GESTURE_DOWN } from '@zos/interaction'
+import { setScrollLock } from '@zos/page'
 import { ART } from './uiart'
 import { ELEMENTS, SHORT, STRONG, MOVES, SPECIES, BOOK, STARTERS, BERRIES, effectiveness, elementsOf, FAV_FULL_BONUS, FAV_JOY_BONUS } from './data'
 
@@ -3759,6 +3760,13 @@ Page({
         setStatusBarVisible(false)
       } catch (e) {
         // keep the status bar
+      }
+      // Zepp OS expands the page if any widget sits below the screen while Settings
+      // slides in from y=450, so an up-swipe scrolls into black and gets stuck.
+      try {
+        setScrollLock({ lock: true })
+      } catch (e) {
+        // older runtime
       }
       step = 'load'
       // forget any screen left over from an earlier run of this page
