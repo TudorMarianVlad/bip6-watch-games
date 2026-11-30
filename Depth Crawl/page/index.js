@@ -82,11 +82,11 @@ const FOG_LEVELS = 24
 // ---------- monsters ----------
 // every: 1 = moves every turn, 2 = every other turn. heavy: winds up (glows red) then hits hard; can be blocked.
 const MONS = {
-  rat: { name: 'RAT', hp: 3, dmg: 1, every: 1, size: 0.5 },
-  slime: { name: 'SLIME', hp: 6, dmg: 2, every: 2, size: 0.7, splits: true },
-  slimelet: { name: 'SLIMELET', hp: 2, dmg: 1, every: 1, size: 0.42 },
-  skeleton: { name: 'SKELETON', hp: 8, dmg: 5, every: 1, size: 1.0, heavy: true },
-  brute: { name: 'BRUTE', hp: 15, dmg: 8, every: 2, size: 1.12, heavy: true }
+  rat: { name: 'RAT', hp: 3, dmg: 1, every: 1 },
+  slime: { name: 'SLIME', hp: 6, dmg: 2, every: 2, splits: true },
+  slimelet: { name: 'SLIMELET', hp: 2, dmg: 1, every: 1 },
+  skeleton: { name: 'SKELETON', hp: 8, dmg: 5, every: 1, heavy: true },
+  brute: { name: 'BRUTE', hp: 15, dmg: 8, every: 2, heavy: true }
 }
 
 // ---------- boons (pick one between floors, or from a treasure chest) ----------
@@ -105,7 +105,7 @@ const BOONS = [
 const HOWTO = [
   ['MOVING', 'Swipe up to step forward, down to step back, left or right to turn. Or tap the view: sides turn, upper middle steps forward, lower middle steps back.\n\nFind the gold key, open the wooden door and step into the blue portal to go deeper.\n\nTap II at the top to pause. Vibrations can be tuned in Settings.'],
   ['FIGHTING', 'Walk into a monster to attack. A gold ring shrinks: tap as it meets the inner ring for a critical hit.\n\nSkeletons and brutes glow red before a heavy blow. Back away, or tap the red ring at the right moment to block it.\n\nMonsters only move when you act. Turning is free.'],
-  ['SURVIVING', 'Your torch burns every turn. At zero you are nearly blind and monsters move twice. Oil refills it, and so does walking in real life: 4 steps = 1 fuel.\n\nSpikes rise every other turn. Cracked walls hide treasure. Levers open iron gates. A heartbeat buzz: something is close behind you.']
+  ['SURVIVING', 'Your torch burns every turn. At zero you are nearly blind and monsters move twice. Oil refills it, and so does walking in real life: ' + STEPS_PER_FUEL + ' steps = 1 fuel.\n\nSpikes rise every other turn. Cracked walls hide treasure. Levers open iron gates. A heartbeat buzz: something is close behind you.']
 ]
 
 // ---------- module state ----------
@@ -126,7 +126,10 @@ let howPage = 0
 
 const VIB_DEFAULT = { on: true, power: 1, combat: true, beat: true, events: true } // power: 0 soft, 1 normal, 2 strong
 const POWER_NAMES = ['SOFT', 'NORMAL', 'STRONG']
-let meta = { best: 0, bestGold: 0, daily: { day: 0, best: 0 }, lastSteps: -1, stepBank: 0, col: 0, vib: Object.assign({}, VIB_DEFAULT) }
+function defaultMeta() {
+  return { best: 0, bestGold: 0, daily: { day: 0, best: 0 }, lastSteps: -1, stepBank: 0, col: 0, vib: Object.assign({}, VIB_DEFAULT) }
+}
+let meta = defaultMeta()
 let run = null // the current run (null when none)
 let map = []
 let seen = []
@@ -157,8 +160,8 @@ let overlayPanel = null
 let lastFlicker = 0
 let boonChoices = []
 let boonFromChest = false
+let chestPending = false // the chest turn is resolving; the boon screen opens when it ends
 
-const perf = { avg: 0, frames: 0, rects: 0 }
 const ui = {}
 const shadeCache = {}
 const DX = [1, 0, -1, 0] // facing: 0 east, 1 south, 2 west, 3 north (y grows downwards)
@@ -621,12 +624,11 @@ function makeMon(t, x, y, depth) {
 }
 
 // ---------- runs and floors ----------
-function newRun(daily) {
-  const day = dayKey()
-  run = {
-    daily: !!daily,
-    day,
-    seed: daily ? day * 7919 : Math.floor(Math.random() * 1e9),
+function baseRun() {
+  return {
+    daily: false,
+    day: dayKey(),
+    seed: 0,
     depth: 1,
     hp: START_HP,
     maxHp: START_HP,
@@ -643,8 +645,18 @@ function newRun(daily) {
     turn: 0,
     steps: 0,
     beatTurn: -9,
-    dead: false
+    dead: false,
+    rerolls: 0
   }
+}
+
+function newRun(daily) {
+  const day = dayKey()
+  run = baseRun()
+  run.daily = !!daily
+  run.day = day
+  run.seed = daily ? day * 7919 : Math.floor(Math.random() * 1e9)
+  chestPending = false
   lastStepPollReset()
   enterFloor()
 }
@@ -667,11 +679,36 @@ function enterFloor() {
   P.y = f.sy
   P.face = f.face
   run.key = false
+  chestPending = false
+  for (const k in shadeCache) delete shadeCache[k] // the exit glow and red tints would pile up otherwise
   resetView()
   setScreen('play')
   say('FLOOR ' + run.depth, GOLD, 1.6)
   setVisible(ui.hint, run.depth === 1)
+  recordBest()
   saveRun()
+}
+
+// best floor / best gold / daily best are recorded as soon as they happen, not only on death
+function recordBest() {
+  if (!run) return
+  let changed = false
+  if (run.depth > meta.best) {
+    meta.best = run.depth
+    changed = true
+  }
+  if (run.gold > meta.bestGold) {
+    meta.bestGold = run.gold
+    changed = true
+  }
+  if (run.daily) {
+    if (meta.daily.day !== run.day) meta.daily = { day: run.day, best: 0 }
+    if (run.depth > meta.daily.best) {
+      meta.daily.best = run.depth
+      changed = true
+    }
+  }
+  if (changed) saveMeta()
 }
 
 function resetView() {
@@ -693,15 +730,34 @@ function resetView() {
 }
 
 // ---------- saving ----------
+const SAVE_VERSION = 2
+
 function loadMeta() {
+  let raw = ''
   try {
-    const raw = storage.getItem('meta', '')
-    if (raw) Object.assign(meta, JSON.parse(raw))
+    raw = storage.getItem('meta', '') || ''
   } catch (e) {
-    console.log('DEPTH CRAWL bad meta: ' + e)
+    raw = ''
   }
-  meta.vib = Object.assign({}, VIB_DEFAULT, meta.vib || {}) // older saves have no vibration settings
-  colW = COL_WIDTHS[meta.col % COL_WIDTHS.length]
+  if (raw) {
+    try {
+      const m = JSON.parse(raw)
+      if (m && typeof m === 'object') Object.assign(meta, m)
+    } catch (e) {
+      console.log('DEPTH CRAWL bad meta: ' + e)
+    }
+  }
+  // repair anything missing or the wrong shape, so a bad save cannot break the menu
+  const d = defaultMeta()
+  if (typeof meta.best !== 'number' || !isFinite(meta.best) || meta.best < 0) meta.best = d.best
+  if (typeof meta.bestGold !== 'number' || !isFinite(meta.bestGold) || meta.bestGold < 0) meta.bestGold = d.bestGold
+  meta.daily = meta.daily && typeof meta.daily === 'object' ? { day: Number(meta.daily.day) || 0, best: Number(meta.daily.best) || 0 } : d.daily
+  if (typeof meta.lastSteps !== 'number' || !isFinite(meta.lastSteps)) meta.lastSteps = -1
+  if (typeof meta.stepBank !== 'number' || !isFinite(meta.stepBank) || meta.stepBank < 0) meta.stepBank = 0
+  if (typeof meta.col !== 'number' || !isFinite(meta.col)) meta.col = 0
+  meta.col = ((meta.col % COL_WIDTHS.length) + COL_WIDTHS.length) % COL_WIDTHS.length
+  meta.vib = Object.assign({}, VIB_DEFAULT, meta.vib && typeof meta.vib === 'object' ? meta.vib : {}) // older saves have no vibration settings
+  colW = COL_WIDTHS[meta.col]
 }
 
 function saveMeta() {
@@ -712,19 +768,30 @@ function saveMeta() {
   }
 }
 
+function clearSavedRun() {
+  try {
+    storage.removeItem('run')
+  } catch (e) {
+    // nothing to clear
+  }
+}
+
 function saveRun() {
   try {
     if (!run || run.dead) {
-      storage.setItem('run', '')
+      clearSavedRun()
       return
     }
     const s = {
+      v: SAVE_VERSION,
       run,
       map: map.map((r) => r.join('')),
       seen: seen.map((r) => r.map((v) => (v ? '1' : '0')).join('')),
       items,
       mons: mons.map((m) => ({ t: m.t, x: m.x, y: m.y, hp: m.hp, max: m.max, awake: m.awake, wind: m.wind, tick: m.tick })),
-      p: [P.x, P.y, P.face]
+      p: [P.x, P.y, P.face],
+      // the step counter travels with the run so a crash cannot re-grant the same steps as fuel
+      steps: { last: meta.lastSteps, bank: meta.stepBank }
     }
     storage.setItem('run', JSON.stringify(s))
   } catch (e) {
@@ -740,10 +807,42 @@ function hasSavedRun() {
   }
 }
 
+// a quick shape check: anything unexpected is discarded rather than crashing the game
+function validRun(s) {
+  if (!s || typeof s !== 'object') return false
+  if (s.v !== undefined && s.v !== SAVE_VERSION) return false
+  const r = s.run
+  if (!r || typeof r !== 'object') return false
+  if (typeof r.depth !== 'number' || !isFinite(r.depth) || r.depth < 1) return false
+  if (typeof r.hp !== 'number' || typeof r.maxHp !== 'number' || r.maxHp <= 0) return false
+  if (typeof r.torch !== 'number' || typeof r.torchMax !== 'number' || r.torchMax <= 0) return false
+  if (!Array.isArray(s.map) || s.map.length !== MH || !Array.isArray(s.seen) || s.seen.length !== MH) return false
+  for (let y = 0; y < MH; y++) {
+    if (typeof s.map[y] !== 'string' || s.map[y].length !== MW) return false
+    if (typeof s.seen[y] !== 'string' || s.seen[y].length !== MW) return false
+  }
+  if (!Array.isArray(s.items) || !Array.isArray(s.mons)) return false
+  if (!Array.isArray(s.p) || s.p.length < 3) return false
+  if (typeof s.p[0] !== 'number' || typeof s.p[1] !== 'number' || typeof s.p[2] !== 'number') return false
+  if (s.p[0] < 0 || s.p[0] >= MW || s.p[1] < 0 || s.p[1] >= MH) return false
+  return true
+}
+
 function loadRun() {
+  let s = null
   try {
-    const s = JSON.parse(storage.getItem('run', ''))
-    run = s.run
+    s = JSON.parse(storage.getItem('run', ''))
+  } catch (e) {
+    s = null
+  }
+  if (!validRun(s)) {
+    console.log('DEPTH CRAWL discarding an unreadable run')
+    clearSavedRun()
+    run = null
+    return false
+  }
+  try {
+    run = Object.assign(baseRun(), s.run)
     map = s.map.map((r) => r.split(''))
     seen = s.seen.map((r) => r.split('').map((c) => c === '1'))
     items = s.items
@@ -751,6 +850,9 @@ function loadRun() {
     P.x = s.p[0]
     P.y = s.p[1]
     P.face = s.p[2]
+    chestPending = false
+    if (s.steps && typeof s.steps.last === 'number') meta.lastSteps = s.steps.last
+    if (s.steps && typeof s.steps.bank === 'number') meta.stepBank = s.steps.bank
     resetView()
     setScreen('play')
     say('FLOOR ' + run.depth, GOLD, 1.4)
@@ -758,6 +860,7 @@ function loadRun() {
     return true
   } catch (e) {
     console.log('DEPTH CRAWL could not load run: ' + e)
+    clearSavedRun()
     run = null
     return false
   }
@@ -980,8 +1083,6 @@ function monK() {
 
 let canvasFailures = 0
 function render() {
-  const t0 = now()
-  let rects = 0
   try {
     cv.clear({ x: 0, y: 0, w: W, h: VH })
     const dirX = Math.cos(cam.a)
@@ -999,7 +1100,6 @@ function render() {
     const flush = (endX) => {
       if (runColor >= 0 && runBot > runTop) {
         cv.drawRect({ x1: runX, y1: runTop, x2: endX - 1, y2: runBot, color: runColor })
-        rects++
       }
     }
 
@@ -1030,7 +1130,10 @@ function render() {
           side = 1
         }
         const ch = cell(mx, my)
-        if (mx >= 0 && my >= 0 && mx < MW && my < MH && !seen[my][mx]) {
+        const dcur = side === 0 ? sdx - ddx : sdy - ddy
+        const lit = fogLevel(dcur) > 0
+        // only map what the torch actually reaches
+        if (lit && mx >= 0 && my >= 0 && mx < MW && my < MH && !seen[my][mx]) {
           seen[my][mx] = true
           mapDirty = true
         }
@@ -1038,8 +1141,7 @@ function render() {
           hit = ch
           break
         }
-        // the light only reaches so far: stop marking the map in the dark
-        if (fogLevel(side === 0 ? sdx - ddx : sdy - ddy) === 0) {
+        if (!lit) {
           n = MAX_DEPTH
           break
         }
@@ -1084,20 +1186,15 @@ function render() {
     }
     flush(Math.min(W, cols * colW))
 
-    rects += drawSprites(dirX, dirY, plX, plY, cols)
+    drawSprites(dirX, dirY, plX, plY, cols)
     canvasFailures = 0
   } catch (e) {
     canvasFailures++
     if (canvasFailures === 1 || canvasFailures % 50 === 0) console.log('DEPTH CRAWL canvas error: ' + e)
   }
-  const ms = now() - t0
-  perf.avg = perf.frames ? perf.avg * 0.8 + ms * 0.2 : ms
-  perf.frames++
-  perf.rects = rects
 }
 
 function drawSprites(dirX, dirY, plX, plY, cols) {
-  let rects = 0
   const plane2 = plX * plX + plY * plY
   const list = []
   const k = monK()
@@ -1155,14 +1252,12 @@ function drawSprites(dirX, dirY, plX, plY, cols) {
         if (!cur[key]) {
           const r = open[key]
           cv.drawRect({ x1: r.x0, y1: r.y1, x2: c * colW - 1, y2: r.y2, color: r.col })
-          rects++
           delete open[key]
         }
       }
       for (const key in cur) if (!open[key]) open[key] = { x0: c * colW, y1: cur[key].y1, y2: cur[key].y2, col: cur[key].col }
     }
   }
-  return rects
 }
 
 // ---------- automap (its own small canvas, redrawn only when something new is seen) ----------
@@ -1180,6 +1275,7 @@ function cellColor(x, y) {
     if (it.k === 'key') return GOLD
     if (it.k === 'exit') return CYAN
     if (it.k === 'chest') return 0xb08a40
+    if (it.k === 'lever') return 0x9a7ad0
     if (it.k === 'spikes') return 0x6a6e76
   }
   return 0x2a251f
@@ -1217,7 +1313,11 @@ function updateMarker() {
 function updateLight() {
   if (!run) return
   const frac = run.torch / run.torchMax
-  fogC = run.torch <= 0 ? 2.2 : 0.14 + 0.6 * (1 - frac) * (1 - frac)
+  const nextFog = run.torch <= 0 ? 2.2 : 0.14 + 0.6 * (1 - frac) * (1 - frac)
+  if (nextFog !== fogC) {
+    fogC = nextFog
+    dirty = true // the fog distance changed even if the background bands did not
+  }
   const bright = run.torch <= 0 ? 0.15 : 0.35 + 0.65 * frac
   const bucket = Math.round(bright * 8)
   if (bucket === lightBucket) return
@@ -1307,9 +1407,10 @@ function startRing(mode, m) {
 
 function updateRing(dt) {
   ring.t += dt
-  const r = RING_RT + (RING_R0 - RING_RT) * (1 - ring.t / RING_MEET)
+  const late = ring.t > RING_MEET + ringWindow()
+  const r = late ? RING_RT : RING_RT + (RING_R0 - RING_RT) * (1 - ring.t / RING_MEET)
   const good = Math.abs(ring.t - RING_MEET) <= ringWindow()
-  placeRing(ui.ringM, r, good ? WHITE : ring.mode === 'strike' ? GOLD : RED, good ? 6 : 4)
+  placeRing(ui.ringM, r, good ? WHITE : late ? RED : ring.mode === 'strike' ? GOLD : RED, good ? 6 : 4)
   if (ring.t >= RING_END) resolveRing(false)
 }
 
@@ -1401,7 +1502,7 @@ function distMap() {
       if (d[ny] === undefined || d[ny][nx] === undefined || d[ny][nx] >= 0) continue
       if (solid(cell(nx, ny))) continue
       const it = itemAt(nx, ny)
-      if (solidItem(it) || (it && it.k === 'spikes')) continue
+      if (solidItem(it)) continue // chests and levers are solid; spikes are not (monsters walk over them)
       d[ny][nx] = d[y][x] + 1
       q.push(nx, ny)
     }
@@ -1458,7 +1559,7 @@ function takeTurn() {
     run.beatTurn = run.turn
     heartbeat()
   }
-  if (run.turn % 10 === 0) {
+  if (run.turn % 25 === 0) {
     pollSteps()
     saveRun()
   }
@@ -1522,12 +1623,19 @@ function nextStep() {
     die()
     return
   }
+  updateFoe() // before a parry: a monster killed this turn must not stay in the readout
   if (pending.length) {
     startRing('parry', pending.shift())
     return
   }
+  if (chestPending) {
+    chestPending = false
+    phase = 'idle'
+    dirty = true
+    showBoons(true)
+    return
+  }
   phase = 'idle'
-  updateFoe()
   if (queued) {
     const q = queued
     queued = null
@@ -1593,6 +1701,7 @@ function act(action) {
       if (run.key) {
         map[ny][nx] = '.'
         mapDirty = true
+        run.key = false // the key stays in the lock
         say('The door creaks open', GOLD)
         buzz('mid')
         return turnPassed()
@@ -1620,9 +1729,8 @@ function act(action) {
       items = items.filter((o) => o !== it)
       mapDirty = true
       buzz('mid')
-      dirty = true
-      showBoons(true)
-      return
+      chestPending = true // opening it costs a turn; the boon screen opens when that turn ends
+      return turnPassed()
     }
   }
   if (solid(target) || solidItem(it)) {
@@ -1660,6 +1768,10 @@ function arrive() {
     run.potions++
     say('Healing potion', RED, 1.2)
   } else if (it.k === 'oil') {
+    if (run.torch >= run.torchMax) {
+      say('Your torch is full - the oil stays here', DIM, 1.2)
+      return
+    }
     const before = run.torch
     run.torch = Math.min(run.torchMax, run.torch + 50)
     say('Oil: torch +' + (run.torch - before), ORANGE, 1.2)
@@ -1710,6 +1822,7 @@ function updateAnim(dt) {
 function floorCleared() {
   pending = []
   queued = null
+  chestPending = false
   run.depth++
   buzz('mid')
   showBoons(false)
@@ -1724,14 +1837,22 @@ function rollBoons() {
 
 function showBoons(fromChest) {
   boonFromChest = fromChest
+  run.rerolls = 0
   boonChoices = rollBoons()
   showBoonOverlay()
+}
+
+// each reroll on the same screen costs twice as much, so gold cannot be spent forever
+function rerollCost() {
+  return Math.min(80, 10 * Math.pow(2, run.rerolls || 0))
 }
 
 function showBoonOverlay() {
   const title = boonFromChest ? 'TREASURE!' : 'FLOOR ' + (run.depth - 1) + ' CLEARED'
   const btns = boonChoices.map((b) => ({ label: b.name, desc: b.desc, fn: () => pickBoon(b) }))
-  const foot = run.gold >= 10 ? 'Reroll for 10 gold  (' + run.gold + ')' : run.gold + ' gold'
+  const cost = rerollCost()
+  const canReroll = run.gold >= cost
+  const foot = canReroll ? 'Reroll for ' + cost + ' gold  (' + run.gold + ')' : run.gold + ' gold'
   showOverlay('boon', {
     title,
     color: boonFromChest ? GOLD : CYAN,
@@ -1742,12 +1863,15 @@ function showBoonOverlay() {
     btnH: 64,
     gap: 74,
     foot,
-    footFn: run.gold >= 10 ? rerollBoons : null
+    footFn: canReroll ? rerollBoons : null
   })
 }
 
 function rerollBoons() {
-  run.gold -= 10
+  const cost = rerollCost()
+  if (run.gold < cost) return
+  run.gold -= cost
+  run.rerolls++
   boonChoices = rollBoons()
   showBoonOverlay()
 }
@@ -1755,6 +1879,7 @@ function rerollBoons() {
 function pickBoon(b) {
   b.apply(run)
   if (boonFromChest) {
+    boonFromChest = false
     setScreen('play')
     updateLight()
     updateHud()
@@ -1767,12 +1892,8 @@ function pickBoon(b) {
 
 function die() {
   const depth = run.depth
-  if (depth > meta.best) meta.best = depth
-  if (run.gold > meta.bestGold) meta.bestGold = run.gold
-  if (run.daily) {
-    if (meta.daily.day !== run.day) meta.daily = { day: run.day, best: 0 }
-    if (depth > meta.daily.best) meta.daily.best = depth
-  }
+  chestPending = false
+  recordBest()
   saveMeta()
   saveRun() // clears the saved run
   buzz('strong', 'combat')
@@ -1780,7 +1901,7 @@ function die() {
   showOverlay('dead', {
     title: 'YOU DIED',
     color: RED,
-    sub: 'Floor ' + depth + '  ·  ' + run.kills + ' kills  ·  ' + run.gold + ' gold\nBest: floor ' + meta.best,
+    sub: 'Floor ' + depth + '  ·  ' + run.kills + ' kills\n' + run.steps + ' steps  ·  ' + run.gold + ' gold  ·  best ' + meta.best,
     subBox: [40, 92, W - 80, 70],
     buttons: [
       { label: wasDaily ? 'DAILY AGAIN' : 'NEW RUN', fn: () => newRun(wasDaily), hi: true },
@@ -1829,7 +1950,8 @@ function showOverlay(name, o) {
     setMore(ov.rule, { x: Math.round(W / 2 - 90), y: ty + 42, w: 180, h: 2, radius: 1, color: EDGE })
     setMore(ov.gem, { x: Math.round(W / 2 - 4), y: ty + 39, w: 8, h: 8, radius: 2, color: GOLD })
   }
-  setMore(ov.sub, { x: o.subBox[0], y: o.subBox[1], w: o.subBox[2], h: o.subBox[3] })
+  const sb = o.subBox || [40, 84, W - 80, 60]
+  setMore(ov.sub, { x: sb[0], y: sb[1], w: sb[2], h: sb[3] })
   setText(ov.sub, o.sub || '')
   setColor(ov.sub, o.subColor || WHITE)
   setVisible(ov.sub, !!o.sub)
@@ -1933,8 +2055,8 @@ function showMenu() {
   const dailyBest = meta.daily.day === today ? meta.daily.best : 0
   const btns = []
   if (hasSavedRun()) btns.push({ label: 'CONTINUE', fn: () => loadRun() || showMenu(), hi: true })
-  btns.push({ label: 'NEW RUN', fn: () => newRun(false), hi: btns.length === 0 })
-  btns.push({ label: 'DAILY DUNGEON', fn: () => newRun(true) })
+  btns.push({ label: 'NEW RUN', fn: () => confirmNewRun(false), hi: btns.length === 0 })
+  btns.push({ label: 'DAILY DUNGEON', fn: () => confirmNewRun(true) })
   btns.push({ label: 'HOW TO PLAY', fn: () => showHowto(0, showMenu) })
   btns.push({ label: 'SETTINGS', fn: () => showSettings(showMenu) })
   const five = btns.length === 5
@@ -1951,6 +2073,42 @@ function showMenu() {
     btnH: five ? 46 : 50,
     gap: five ? 54 : 62
   })
+}
+
+// a saved run is never thrown away without a second tap
+function confirmNewRun(daily) {
+  if (!hasSavedRun()) {
+    newRun(daily)
+    return
+  }
+  showOverlay('confirm', {
+    title: daily ? 'DAILY DUNGEON' : 'NEW RUN',
+    color: GOLD,
+    sub: 'Your saved run will be lost.\nStart over anyway?',
+    subBox: [40, 96, W - 80, 90],
+    buttons: [
+      { label: 'START OVER', fn: () => newRun(daily), hi: true },
+      { label: 'CANCEL', fn: showMenu }
+    ],
+    btnY: 214,
+    btnH: 50,
+    gap: 62,
+    back: showMenu
+  })
+}
+
+function resetProgress() {
+  clearSavedRun()
+  try {
+    storage.removeItem('meta')
+  } catch (e) {
+    // nothing stored
+  }
+  meta = defaultMeta()
+  run = null
+  colW = COL_WIDTHS[meta.col]
+  saveMeta()
+  showMenu()
 }
 
 function showHowto(page, back) {
@@ -1974,37 +2132,75 @@ function resume() {
   setScreen('play')
 }
 
+// a gold sink: patching up between fights
+function mendCost() {
+  return 10 + run.depth * 6
+}
+
+function mend() {
+  if (!run || run.hp >= run.maxHp) return
+  const cost = mendCost()
+  if (run.gold < cost) return
+  run.gold -= cost
+  const heal = Math.max(6, Math.round(run.maxHp * 0.3))
+  run.hp = Math.min(run.maxHp, run.hp + heal)
+  buzz('light')
+  updateHud()
+  showPause()
+}
+
 function showPause() {
+  recordBest()
   saveRun()
-  const panel = [35, 46, W - 70, 374]
+  const panel = [30, 6, W - 60, 424]
+  const canMend = run.hp < run.maxHp && run.gold >= mendCost()
+  const foot = canMend ? 'MEND  ' + mendCost() + ' gold  ·  tap outside to resume' : run.daily ? 'Daily dungeon  ·  run saved' : 'Run saved  ·  tap outside to resume'
   showOverlay('pause', {
     title: 'PAUSED',
-    titleY: 60,
+    titleY: 34,
     color: GOLD,
     deco: true,
     decoDX: 100,
     panel,
     sub: 'Floor ' + run.depth + '  ·  ' + run.kills + ' kills  ·  ' + run.gold + ' gold\nAttack ' + run.atk + '  ·  Armor ' + run.armor + '  ·  Potions ' + run.potions,
     subColor: DIM,
-    subBox: [50, 110, W - 100, 44],
+    subBox: [50, 88, W - 100, 44],
     buttons: [
       { label: 'RESUME', fn: resume, hi: true },
       { label: 'SETTINGS', fn: () => showSettings(showPause) },
       { label: 'HOW TO PLAY', fn: () => showHowto(0, showPause) },
       { label: 'SAVE & QUIT', fn: showMenu }
     ],
-    btnY: 164,
+    btnY: 146,
     btnH: 44,
-    gap: 52,
+    gap: 50,
     btnW: 250,
-    foot: run.daily ? 'Daily dungeon  ·  run saved' : 'Run saved  ·  tap outside to resume',
-    footY: 384,
+    foot,
+    footFn: canMend ? mend : null,
+    footY: 400,
     back: resume,
     outsideFn: resume
   })
 }
 
 // ---------- settings ----------
+function showReset(back) {
+  showOverlay('reset', {
+    title: 'RESET PROGRESS',
+    color: RED,
+    sub: 'Best floor, best gold, the daily result and settings\nwill be erased. Your saved run is deleted too.',
+    subBox: [40, 96, W - 80, 96],
+    buttons: [
+      { label: 'ERASE EVERYTHING', fn: resetProgress, hi: true },
+      { label: 'CANCEL', fn: () => showSettings(back) }
+    ],
+    btnY: 216,
+    btnH: 50,
+    gap: 62,
+    back: () => showSettings(back)
+  })
+}
+
 function showSettings(back) {
   const v = meta.vib
   const onOff = (b) => (b ? 'ON' : 'OFF')
@@ -2018,24 +2214,25 @@ function showSettings(back) {
   const fromPause = back === showPause
   showOverlay('settings', {
     title: 'SETTINGS',
-    titleY: 34,
+    titleY: 26,
     color: GOLD,
     deco: true,
     decoDX: 108,
-    panel: fromPause ? [30, 22, W - 60, 404] : null,
-    subBox: [40, 80, W - 80, 10],
+    panel: fromPause ? [30, 6, W - 60, 424] : null,
+    subBox: [40, 66, W - 80, 10],
     buttons: [
       { label: 'VIBRATION', value: onOff(v.on), on: v.on, fn: change(() => (v.on = !v.on), () => buzz('mid', 'test')) },
       { label: 'STRENGTH', value: POWER_NAMES[v.power], on: true, dim: off, fn: change(() => (v.power = (v.power + 1) % 3), () => buzz('mid', 'test')) },
       { label: 'COMBAT', value: onOff(v.combat), on: v.combat, dim: off, fn: change(() => (v.combat = !v.combat), () => v.combat && buzz('strong', 'combat')) },
       { label: 'HEARTBEAT', value: onOff(v.beat), on: v.beat, dim: off, fn: change(() => (v.beat = !v.beat), () => v.beat && heartbeat()) },
       { label: 'PICKUPS', value: onOff(v.events), on: v.events, dim: off, fn: change(() => (v.events = !v.events), () => v.events && buzz('mid', 'event')) },
-      { label: 'DETAIL', value: colW + ' px', on: true, fn: change(() => { meta.col = (meta.col + 1) % COL_WIDTHS.length; colW = COL_WIDTHS[meta.col]; perf.frames = 0 }) },
-      { label: 'BACK', fn: back, hi: true, w: 150, h: 40, y: 368 }
+      { label: 'DETAIL', value: colW + ' px', on: true, fn: change(() => { meta.col = (meta.col + 1) % COL_WIDTHS.length; colW = COL_WIDTHS[meta.col] }) },
+      { label: 'RESET PROGRESS', fn: () => showReset(back) },
+      { label: 'BACK', fn: back, hi: true, w: 150, h: 38, y: 368 }
     ],
-    btnY: 86,
-    btnH: 40,
-    gap: 46,
+    btnY: 74,
+    btnH: 38,
+    gap: 42,
     btnW: 290,
     back,
     outsideFn: fromPause ? back : null
@@ -2210,7 +2407,7 @@ function buildScreen() {
     gem: mkRect(0, 0, 8, 8, GOLD, 2),
     title: mkText(30, 40, W - 60, 40, 28, GOLD),
     sub: mkText(40, 84, W - 80, 30, 16, WHITE, true),
-    btns: [0, 1, 2, 3, 4, 5, 6].map(() => ({
+    btns: [0, 1, 2, 3, 4, 5, 6, 7].map(() => ({
       edge: mkRect(0, 0, 10, 10, EDGE, 14),
       fill: mkRect(0, 0, 10, 10, PANEL, 12),
       label: mkText(0, 0, 10, 10, 20, WHITE),
@@ -2252,8 +2449,9 @@ function tick() {
         render()
       }
       if (mapDirty) drawAutomap()
-      if (t - lastStepPoll > 20000) pollSteps()
     }
+    // steps walked while paused still refuel the torch (the HUD updates behind the panel)
+    if ((screen === 'play' || screen === 'pause') && run && !run.dead && t - lastStepPoll > 20000) pollSteps()
     if (ui.decoOn && t - lastFlicker > 140) {
       lastFlicker = t
       flickerTorches()
@@ -2330,7 +2528,10 @@ Page({
     } catch (e) {
       // nothing to undo
     }
-    if (run && !run.dead) saveRun()
+    if (run && !run.dead) {
+      recordBest()
+      saveRun()
+    }
     saveMeta()
     resetPageBrightTime()
   }
