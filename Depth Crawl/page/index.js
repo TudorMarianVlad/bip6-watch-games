@@ -2188,7 +2188,7 @@ function showReset(back) {
   showOverlay('reset', {
     title: 'RESET PROGRESS',
     color: RED,
-    sub: 'Best floor, best gold, the daily result and settings\nwill be erased. Your saved run is deleted too.',
+    sub: 'Best floor, best gold and settings\nwill be erased.\nYour saved run is deleted too.',
     subBox: [40, 96, W - 80, 96],
     buttons: [
       { label: 'ERASE EVERYTHING', fn: resetProgress, hi: true },
