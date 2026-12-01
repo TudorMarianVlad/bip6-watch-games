@@ -144,37 +144,8 @@ function getApp() { return { _options: { globalData: {} } } }
 const VIBRATOR_SCENE_SHORT_LIGHT = __stub("VIBRATOR_SCENE_SHORT_LIGHT")
 const VIBRATOR_SCENE_SHORT_STRONG = __stub("VIBRATOR_SCENE_SHORT_STRONG")
 const VIBRATOR_SCENE_SHORT_MIDDLE = __stub("VIBRATOR_SCENE_SHORT_MIDDLE")
-// ---- page\index.js ----
-// Depth Crawl — a first-person roguelite dungeon crawler for Zepp OS (API 4.0, built for Amazfit Bip 6)
-//
-// How it plays:
-//   * Every floor is generated: rooms and corridors. Find the gold key, unlock the wooden door and
-//     step into the blue portal to go one floor deeper. Pick a boon between floors.
-//   * Turn-based: monsters move when you act (step, attack, open, drink). Turning is free.
-//   * Walk into a monster to attack: a gold ring shrinks; tap when it meets the inner ring = critical hit.
-//   * Skeletons and brutes glow red before a heavy hit. Back away, or tap the red ring to block it.
-//   * The torch burns one fuel per turn. The darker it gets, the less you see. At zero you are nearly
-//     blind and monsters move twice. Oil flasks refill it, and so does walking in real life (4 steps = 1 fuel).
-//   * Spikes rise every other turn. Cracked walls hide treasure (walk into them). Levers open iron gates.
-//   * A heartbeat buzz means a monster is close and you cannot see it.
-//   * Die and the run is over. Best floor is saved; the Daily Dungeon is the same for everyone each day.
-//   * The run is saved when you leave the app; CONTINUE picks it up again.
-//
-// Controls (play): swipe up/down = step forward/back, left/right = turn. Or tap the view: left/right
-// third = turn, upper middle = forward, lower middle = back. Tap the potion (bottom left) to drink.
-// Tap the II button (or anywhere on the top bars) to pause: resume, settings, how to play, save & quit.
-// Settings: vibration on/off and strength, separate switches for combat / heartbeat / pickup buzzes,
-// and render detail. Saved in meta.vib and meta.col.
-//
-// Rendering: a raycaster on one canvas. Walls are drawn as vertical bars, neighbours with the same
-// height and shade merged into one rectangle; sprites (monsters, items) are drawn column by column
-// behind a depth buffer, also merged. Ceiling and floor are static widgets behind the canvas, recoloured
-// only when the torch level changes. The view is only redrawn while something changes.
-
-
-
-
-
+// ---- page\data.js ----
+// Depth Crawl — shared constants, biomes, monsters, boons, sprites, and math helpers
 
 // ---------- tuning ----------
 const TICK_MS = 30
@@ -183,23 +154,27 @@ const TURN_TIME = 0.2
 const BUMP_TIME = 0.16
 const WAIT_TIME = 0.18
 const FOV_PLANE = 0.66
-const COL_WIDTHS = [6, 4, 8, 10]
+const COL_WIDTHS = [6, 4, 3, 2, 8, 10] // 6 stays at index 0 for existing saves
 const MAX_DEPTH = 24
 const SWIPE_MIN = 26
-const MW = 19 // floor size in tiles
+const MW = 19
 const MH = 19
+const MAP_CELL = 4
 
-const RING_MEET = 0.6 // seconds until the shrinking ring meets the target ring
+const RING_MEET = 0.6
 const RING_END = 0.85
 const RING_R0 = 80
 const RING_RT = 26
-const RING_WINDOW = 0.085 // +- seconds around RING_MEET that count as perfect
+const RING_WINDOW = 0.085
 
 const START_HP = 20
 const START_ATK = 3
 const START_TORCH = 120
 const STEPS_PER_FUEL = 4
 const AWAKE_RANGE = 6
+
+const DX = [1, 0, -1, 0] // 0 east, 1 south, 2 west, 3 north
+const DY = [0, 1, 0, -1]
 
 // ---------- colours ----------
 const BG = 0x000000
@@ -210,31 +185,71 @@ const CYAN = 0x4de0ff
 const RED = 0xff5c5c
 const GREEN = 0x4dd06a
 const ORANGE = 0xffa03a
+const PURPLE = 0xc078ff
 const PANEL = 0x15120e
 const PANEL_ON = 0x2a2116
 const EDGE = 0x5a4a32
 const BAR_BACK = 0x2a241d
 
-const STONE = [0x9a8a72, 0x766a58]
-const STONE_SEAM = [0x4a4236, 0x3a342b]
-const CRACK = [0x5a4e3e, 0x463c30]
 const WOOD = [0x8c5a2e, 0x6e4724]
 const WOOD_SEAM = [0x3e2812, 0x301e0e]
 const IRON = [0x2a2d33, 0x202328]
 const IRON_BAR = [0x7a808a, 0x5e646c]
 const FOG_LEVELS = 24
 
+// ---------- biomes (cycle every 3 floors) ----------
+const BIOMES = [
+  {
+    name: 'CRYPT',
+    stone: [0x9a8a72, 0x766a58],
+    seam: [0x4a4236, 0x3a342b],
+    crack: [0x5a4e3e, 0x463c30],
+    ceil: 0x3a3128,
+    floor: 0x4a3e30
+  },
+  {
+    name: 'MOSSY CATACOMBS',
+    stone: [0x6e8568, 0x52664e],
+    seam: [0x324030, 0x263224],
+    crack: [0x46543c, 0x36422e],
+    ceil: 0x283626,
+    floor: 0x34422e
+  },
+  {
+    name: 'FROST VAULT',
+    stone: [0x768fa8, 0x5a7086],
+    seam: [0x364656, 0x2a3846],
+    crack: [0x4a5e72, 0x3a4b5c],
+    ceil: 0x24303e,
+    floor: 0x304052
+  },
+  {
+    name: 'OBSIDIAN DEPTHS',
+    stone: [0x6c5860, 0x52424a],
+    seam: [0x36242a, 0x281a20],
+    crack: [0x7a382c, 0x5e2a20],
+    ceil: 0x342024,
+    floor: 0x442a26
+  }
+]
+
+function getBiome(depth) {
+  return BIOMES[Math.floor((Math.max(1, depth) - 1) / 3) % BIOMES.length]
+}
+
 // ---------- monsters ----------
-// every: 1 = moves every turn, 2 = every other turn. heavy: winds up (glows red) then hits hard; can be blocked.
 const MONS = {
   rat: { name: 'RAT', hp: 3, dmg: 1, every: 1 },
   slime: { name: 'SLIME', hp: 6, dmg: 2, every: 2, splits: true },
   slimelet: { name: 'SLIMELET', hp: 2, dmg: 1, every: 1 },
+  wisp: { name: 'SHADOW WISP', hp: 4, dmg: 1, every: 1, drain: 14 },
   skeleton: { name: 'SKELETON', hp: 8, dmg: 5, every: 1, heavy: true },
-  brute: { name: 'BRUTE', hp: 15, dmg: 8, every: 2, heavy: true }
+  mimic: { name: 'MIMIC', hp: 10, dmg: 4, every: 1, mimic: true },
+  brute: { name: 'BRUTE', hp: 15, dmg: 8, every: 2, heavy: true },
+  warden: { name: 'CRYPT WARDEN', hp: 26, dmg: 9, every: 2, heavy: true, boss: true }
 }
 
-// ---------- boons (pick one between floors, or from a treasure chest) ----------
+// ---------- boons ----------
 const BOONS = [
   { id: 'blade', name: 'SHARPER BLADE', desc: '+1 attack damage', ok: () => true, apply: (r) => (r.atk += 1) },
   { id: 'hide', name: 'TOUGH HIDE', desc: '+6 max HP and heal 6', ok: () => true, apply: (r) => { r.maxHp += 6; r.hp = Math.min(r.maxHp, r.hp + 6) } },
@@ -248,88 +263,17 @@ const BOONS = [
 ]
 
 const HOWTO = [
-  ['MOVING', 'Swipe up to step forward, down to step back, left or right to turn. Or tap the view: sides turn, upper middle steps forward, lower middle steps back.\n\nFind the gold key, open the wooden door and step into the blue portal to go deeper.\n\nTap II at the top to pause. Vibrations can be tuned in Settings.'],
-  ['FIGHTING', 'Walk into a monster to attack. A gold ring shrinks: tap as it meets the inner ring for a critical hit.\n\nSkeletons and brutes glow red before a heavy blow. Back away, or tap the red ring at the right moment to block it.\n\nMonsters only move when you act. Turning is free.'],
-  ['SURVIVING', 'Your torch burns every turn. At zero you are nearly blind and monsters move twice. Oil refills it, and so does walking in real life: ' + STEPS_PER_FUEL + ' steps = 1 fuel.\n\nSpikes rise every other turn. Cracked walls hide treasure. Levers open iron gates. A heartbeat buzz: something is close behind you.']
+  ['MOVING', 'Swipe up to step forward, down to step back, left or right to turn. Or tap the view: sides turn, upper middle steps forward, lower middle steps back. Tap the minimap to spin 180°.\n\nFind the gold key, open the wooden door and step into the blue portal to go deeper.\n\nTap II at the top to pause.'],
+  ['FIGHTING', 'Walk into a monster to attack. A gold ring shrinks: tap as it meets the inner ring for a critical hit.\n\nSkeletons, brutes and wardens glow red before a heavy blow. Back away, or tap the red ring to block it.\n\nShadow Wisps drain torch fuel. Some chests are Mimics!'],
+  ['SURVIVING', 'Your torch burns every turn. Oil refills it, and walking in real life does too: ' + STEPS_PER_FUEL + ' steps = 1 fuel.\n\nWalk into glowing Shrines for risky bargains, or Merchants to spend gold. Spikes rise every other turn. Cracked walls hide treasure.']
 ]
 
-// ---------- module state ----------
-let W, H, VY, VH, HOR
-let cv = null
-let mapCv = null
-let timer = null
-let timeSensor = null
-let stepSensor = null
-let vibrator = null
-let storage = null
-let lastTick = 0
-let step = 'start'
-
-let screen = 'menu' // menu | howto | play | boon | dead | pause
-let phase = 'idle' // idle | anim | ring  (while screen === 'play')
-let howPage = 0
-
-const VIB_DEFAULT = { on: true, power: 1, combat: true, beat: true, events: true } // power: 0 soft, 1 normal, 2 strong
+const VIB_DEFAULT = { on: true, power: 1, combat: true, beat: true, events: true }
 const POWER_NAMES = ['SOFT', 'NORMAL', 'STRONG']
-function defaultMeta() {
-  return { best: 0, bestGold: 0, daily: { day: 0, best: 0 }, lastSteps: -1, stepBank: 0, col: 0, vib: Object.assign({}, VIB_DEFAULT) }
-}
-let meta = defaultMeta()
-let run = null // the current run (null when none)
-let map = []
-let seen = []
-let items = []
-let mons = []
-let pending = [] // heavy attacks to parry this turn
-const P = { x: 1, y: 1, face: 0 }
-const cam = { x: 1.5, y: 1.5, a: 0 }
-let anim = null
-let ring = null
-let queued = null
-let dirty = true
-let mapDirty = true
-let touch = null
-let lastGesture = { t: 0, dir: '' }
-let msgUntil = 0
-let floatUntil = 0
-let flashUntil = 0
-let lastStepPoll = 0
-let colW = COL_WIDTHS[0]
-let fogC = 0.18
-let lightBucket = -1
-let zbuf = []
-let overlayActions = []
-let overlayBack = null // swipe right on a menu screen
-let overlayOutside = null // tap outside a panel
-let overlayPanel = null
-let lastFlicker = 0
-let boonChoices = []
-let boonFromChest = false
-let chestPending = false // the chest turn is resolving; the boon screen opens when it ends
 
-const ui = {}
-const shadeCache = {}
-const DX = [1, 0, -1, 0] // facing: 0 east, 1 south, 2 west, 3 north (y grows downwards)
-const DY = [0, 1, 0, -1]
-
-// ---------- helpers ----------
-function now() {
-  try {
-    if (!timeSensor) timeSensor = new Time()
-    return timeSensor.getTime()
-  } catch (e) {
-    return Date.now()
-  }
-}
-
-function dayKey() {
-  try {
-    if (!timeSensor) timeSensor = new Time()
-    return timeSensor.getFullYear() * 10000 + timeSensor.getMonth() * 100 + timeSensor.getDate()
-  } catch (e) {
-    const d = new Date()
-    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate()
-  }
+// ---------- shared helpers ----------
+function solid(c) {
+  return c === '#' || c === 'D' || c === 'C' || c === 'G'
 }
 
 function clamp(v, a, b) {
@@ -365,130 +309,310 @@ function mulberry32(a) {
   }
 }
 
-function fogLevel(d) {
-  return Math.round((1 / (1 + fogC * d * d)) * FOG_LEVELS)
+// ---------- sprites ----------
+function dome(u, cx, rx, hgt, color) {
+  const du = (u - cx) / rx
+  if (Math.abs(du) > 1) return null
+  const h = hgt * Math.sqrt(1 - du * du)
+  return [1 - h, 1, color]
 }
 
-function shade(c, level) {
-  const key = c * 32 + level
-  let v = shadeCache[key]
-  if (v === undefined) {
-    v = scale(c, level / FOG_LEVELS)
-    shadeCache[key] = v
+function band(out, u, u0, u1, v0, v1, color) {
+  if (u >= u0 && u < u1) out.push([v0, v1, color])
+}
+
+function keyShape(u) {
+  const out = []
+  const du = (u - 0.5) / 0.16
+  if (Math.abs(du) <= 1) {
+    const half = Math.sqrt(1 - du * du) * 0.16
+    const inner = Math.abs(du) < 0.5 ? Math.sqrt(1 - (du / 0.5) * (du / 0.5)) * 0.07 : 0
+    if (inner > 0) {
+      out.push([0.3 - half, 0.3 - inner, GOLD])
+      out.push([0.3 + inner, 0.3 + half, GOLD])
+    } else out.push([0.3 - half, 0.3 + half, GOLD])
   }
-  return v
+  band(out, u, 0.45, 0.55, 0.46, 0.92, 0xe0b030)
+  if (u > 0.55 && u <= 0.68) {
+    out.push([0.74, 0.8, 0xe0b030])
+    out.push([0.85, 0.92, 0xe0b030])
+  }
+  return out
 }
 
-// kind: light | mid | strong.  cat: combat (hits, crits, blocks, damage, death) | beat (heartbeat warning)
-// | event (everything else: pickups, doors, levers, bumps). Settings can mute each category and shift the strength.
-function buzz(kind, cat) {
-  const v = meta.vib
-  if (!v.on) return
-  if (cat === 'combat' ? !v.combat : cat === 'beat' ? !v.beat : cat === 'test' ? false : !v.events) return
-  const lvl = clamp((kind === 'strong' ? 2 : kind === 'mid' ? 1 : 0) + v.power - 1, 0, 2)
-  try {
-    if (!vibrator) vibrator = new Vibrator()
-    const mode = lvl === 2 ? VIBRATOR_SCENE_SHORT_STRONG : lvl === 1 ? VIBRATOR_SCENE_SHORT_MIDDLE : VIBRATOR_SCENE_SHORT_LIGHT
-    vibrator.stop()
-    vibrator.start({ mode })
-  } catch (e) {
-    // no vibration: play silently
+function exitShape(u) {
+  const du = Math.abs(u - 0.5) / 0.5
+  if (du > 1) return []
+  const top = 0.3 * (1 - Math.sqrt(1 - du * du))
+  if (du > 0.72) return [[top, 1, CYAN]]
+  const innerTop = 0.3 * (1 - Math.sqrt(Math.max(0, 1 - (du / 0.72) * (du / 0.72)))) + 0.12
+  return [
+    [top, innerTop, CYAN],
+    [innerTop, 1, mix(0x123a6a, 0x2a7ac0, 1 - du)]
+  ]
+}
+
+function goldShape(u) {
+  const out = []
+  const d = dome(u, 0.5, 0.4, 0.38, 0xd4a020)
+  if (d) out.push(d)
+  const t = dome(u, 0.45, 0.18, 0.3, GOLD)
+  if (t) out.push([t[0], t[0] + 0.08, 0xfff0a0])
+  return out
+}
+
+function bottleShape(color) {
+  return (u) => {
+    const out = []
+    band(out, u, 0.42, 0.58, 0.06, 0.14, 0x8c5a2e)
+    band(out, u, 0.44, 0.56, 0.14, 0.4, 0xd8d8e0)
+    const du = (u - 0.5) / 0.32
+    if (Math.abs(du) <= 1) {
+      const h = Math.sqrt(1 - du * du) * 0.3
+      out.push([0.68 - h, 0.68 + h, color])
+      if (du < -0.2 && du > -0.6) out.push([0.6 - h * 0.5, 0.64 - h * 0.5, WHITE])
+    }
+    return out
   }
 }
 
-function heartbeat() {
-  buzz('light', 'beat')
-  try {
-    setTimeout(() => buzz('light', 'beat'), 230)
-  } catch (e) {
-    // one beat is enough
+function chestShape(u) {
+  const out = []
+  if (u < 0.08 || u > 0.92) return out
+  out.push([0.3, 0.5, 0x8c5a2e])
+  out.push([0.5, 0.57, GOLD])
+  out.push([0.57, 1, 0x6e4724])
+  band(out, u, 0.44, 0.56, 0.45, 0.66, 0xffe070)
+  return out
+}
+
+function shrineShape(u) {
+  const out = []
+  // stone pedestal
+  band(out, u, 0.2, 0.8, 0.86, 1, 0x6e6a64)
+  band(out, u, 0.28, 0.72, 0.48, 0.86, 0x56524e)
+  band(out, u, 0.22, 0.78, 0.42, 0.48, 0x7c7870)
+  // glowing rune flame
+  const du = (u - 0.5) / 0.22
+  if (Math.abs(du) <= 1) {
+    const h = 0.28 * Math.sqrt(1 - du * du)
+    out.push([0.42 - h, 0.42, PURPLE])
+    if (Math.abs(du) < 0.45) out.push([0.42 - h * 0.55, 0.42, WHITE])
   }
+  return out
 }
 
-function readSteps() {
-  try {
-    if (!stepSensor) stepSensor = new Step()
-    const v = stepSensor.getCurrent()
-    return typeof v === 'number' ? v : -1
-  } catch (e) {
-    return -1
+function merchantShape(u) {
+  const out = []
+  // hood & cloak
+  const du = (u - 0.5) / 0.2
+  if (Math.abs(du) <= 1) {
+    const h = 0.16 * Math.sqrt(1 - du * du)
+    out.push([0.22 - h, 0.26, 0x2c4e6e])
   }
+  band(out, u, 0.36, 0.64, 0.16, 0.26, 0x161a24)
+  band(out, u, 0.42, 0.46, 0.19, 0.22, GOLD)
+  band(out, u, 0.54, 0.58, 0.19, 0.22, GOLD)
+  band(out, u, 0.22, 0.78, 0.26, 1, 0x2c4e6e)
+  band(out, u, 0.44, 0.56, 0.3, 1, 0x8c5a2e)
+  band(out, u, 0.24, 0.76, 0.56, 0.62, GOLD)
+  // lantern
+  band(out, u, 0.8, 0.92, 0.42, 0.58, ORANGE)
+  band(out, u, 0.83, 0.89, 0.46, 0.54, 0xfff0a0)
+  return out
 }
 
-// ---------- widgets ----------
-function wrap(w, color) {
-  return { w, v: true, t: null, c: color === undefined ? null : color, m: null }
-}
-function mkText(x, y, w, h, size, color, wrapText, alignH) {
-  const opts = { x, y, w, h, text: '', text_size: size, color, align_h: alignH === undefined ? align.CENTER_H : alignH, align_v: align.CENTER_V }
-  if (wrapText) opts.text_style = text_style.WRAP
-  return wrap(createWidget(widget.TEXT, opts), color)
-}
-function mkRect(x, y, w, h, color, radius) {
-  return wrap(createWidget(widget.FILL_RECT, { x, y, w, h, radius: radius || 0, color }), color)
-}
-function mkStroke(x, y, w, h, color, radius, lw) {
-  return wrap(createWidget(widget.STROKE_RECT, { x, y, w, h, radius: radius || 0, line_width: lw || 2, color }), color)
-}
-function setText(o, value) {
-  if (o.t === value) return
-  o.t = value
-  o.w.setProperty(prop.TEXT, value)
-}
-function setColor(o, value) {
-  if (o.c === value) return
-  o.c = value
-  o.w.setProperty(prop.COLOR, value)
-}
-function setVisible(o, value) {
-  if (o.v === value) return
-  o.v = value
-  o.w.setProperty(prop.VISIBLE, value)
-}
-function setMore(o, values) {
-  const sig = JSON.stringify(values)
-  if (o.m === sig) return
-  o.m = sig
-  o.w.setProperty(prop.MORE, values)
-}
-function setBar(o, x, y, fullW, h, frac, color) {
-  const w = Math.max(0, Math.round(fullW * clamp(frac, 0, 1)))
-  setVisible(o, w > 0)
-  if (w > 0) setMore(o, { x, y, w, h, radius: Math.min(h / 2, w / 2), color })
-}
-function inBox(x, y, b) {
-  return x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]
+function leverShape(u, it) {
+  const out = []
+  band(out, u, 0.3, 0.7, 0.86, 1, 0x60646c)
+  const dir = it.on ? 1 : -1
+  const t = ((u - 0.5) * dir) / 0.25
+  if (t >= -0.1 && t <= 1) {
+    const v = 0.86 - 0.5 * clamp(t, 0, 1)
+    out.push([v - 0.05, v + 0.05, 0x8c5a2e])
+  }
+  const kx = 0.5 + dir * 0.27
+  band(out, u, kx - 0.06, kx + 0.06, 0.28, 0.4, it.on ? GREEN : RED)
+  return out
 }
 
-// ---------- the map ----------
-function cell(x, y) {
-  if (x < 0 || y < 0 || x >= MW || y >= MH) return '#'
-  return map[y][x]
+function spikesShape(u, it, ctx) {
+  if (!ctx || !ctx.spikesUp) {
+    const hole = (u * 5) % 1 > 0.35 && (u * 5) % 1 < 0.65
+    return [[0.94, 1, hole ? 0x202226 : 0x555a60]]
+  }
+  const tri = (u * 5) % 1
+  const h = 1 - Math.abs(tri - 0.5) * 2
+  return [
+    [1 - 0.5 * h, 0.95, 0xc0c4cc],
+    [0.95, 1, 0x555a60]
+  ]
 }
 
-function solid(c) {
-  return c === '#' || c === 'D' || c === 'C' || c === 'G'
+function ratShape(u) {
+  const out = []
+  const du = (u - 0.45) / 0.33
+  if (Math.abs(du) <= 1) {
+    const h = 0.16 * Math.sqrt(1 - du * du)
+    out.push([0.84 - h * 1.4, 0.84 + h * 0.8, 0x7a6a5a])
+  }
+  band(out, u, 0.16, 0.24, 0.66, 0.74, 0xc08a8a)
+  band(out, u, 0.15, 0.2, 0.76, 0.8, RED)
+  band(out, u, 0.78, 1, 0.9, 0.93, 0xc08a8a)
+  return out
 }
 
-function itemAt(x, y) {
-  for (let i = 0; i < items.length; i++) if (items[i].x === x && items[i].y === y) return items[i]
-  return null
+function slimeShape(u) {
+  const out = []
+  const d = dome(u, 0.5, 0.46, 0.62, 0x4dd06a)
+  if (d) {
+    out.push(d)
+    const hl = dome(u, 0.38, 0.12, 0.5, 0xa0f0b0)
+    if (hl) out.push([hl[0] + 0.04, hl[0] + 0.12, 0xa0f0b0])
+  }
+  band(out, u, 0.34, 0.42, 0.58, 0.68, 0x103018)
+  band(out, u, 0.58, 0.66, 0.58, 0.68, 0x103018)
+  return out
 }
 
-function monAt(x, y) {
-  for (let i = 0; i < mons.length; i++) if (mons[i].x === x && mons[i].y === y) return mons[i]
-  return null
+function wispShape(u) {
+  const out = []
+  const du = (u - 0.5) / 0.36
+  if (Math.abs(du) <= 1) {
+    const h = 0.34 * Math.sqrt(1 - du * du)
+    out.push([0.46 - h, 0.46 + h, 0x6a38a8])
+    if (Math.abs(du) < 0.6) out.push([0.46 - h * 0.55, 0.46 + h * 0.55, CYAN])
+  }
+  band(out, u, 0.38, 0.44, 0.42, 0.48, WHITE)
+  band(out, u, 0.56, 0.62, 0.42, 0.48, WHITE)
+  return out
 }
 
-function solidItem(it) {
-  return it && (it.k === 'chest' || it.k === 'lever')
+function mimicShape(u) {
+  const out = []
+  if (u < 0.08 || u > 0.92) return out
+  // open lid
+  out.push([0.16, 0.34, 0x8c5a2e])
+  out.push([0.34, 0.38, GOLD])
+  // dark maw + teeth + eyes
+  out.push([0.38, 0.64, 0x240a0e])
+  if (((u * 8) % 1) < 0.45) {
+    out.push([0.38, 0.46, WHITE])
+    out.push([0.56, 0.64, WHITE])
+  }
+  band(out, u, 0.28, 0.36, 0.22, 0.28, RED)
+  band(out, u, 0.64, 0.72, 0.22, 0.28, RED)
+  // lower box
+  out.push([0.64, 1, 0x6e4724])
+  band(out, u, 0.44, 0.56, 0.64, 0.78, GOLD)
+  return out
 }
 
-function spikesUp() {
-  return run.turn % 2 === 0
+function skeletonShape(u) {
+  const out = []
+  const BONE = 0xe8e2d0
+  band(out, u, 0.38, 0.62, 0.0, 0.18, BONE)
+  if (u >= 0.42 && u < 0.47) out.push([0.06, 0.11, 0x201a14])
+  if (u >= 0.53 && u < 0.58) out.push([0.06, 0.11, 0x201a14])
+  band(out, u, 0.47, 0.53, 0.18, 0.6, BONE)
+  if (u >= 0.33 && u < 0.67) {
+    out.push([0.24, 0.27, BONE])
+    out.push([0.31, 0.34, BONE])
+    out.push([0.38, 0.41, BONE])
+  }
+  band(out, u, 0.38, 0.62, 0.58, 0.64, BONE)
+  band(out, u, 0.38, 0.44, 0.64, 1, BONE)
+  band(out, u, 0.56, 0.62, 0.64, 1, BONE)
+  band(out, u, 0.26, 0.32, 0.22, 0.56, BONE)
+  band(out, u, 0.68, 0.74, 0.22, 0.56, BONE)
+  band(out, u, 0.76, 0.8, 0.02, 0.56, 0xa0a8b4)
+  band(out, u, 0.72, 0.84, 0.5, 0.54, 0x8c5a2e)
+  return out
 }
 
-// ---------- floor generation ----------
+function bruteShape(u) {
+  const out = []
+  const SKIN = 0x8a7a4a
+  band(out, u, 0.2, 0.8, 0.26, 0.76, SKIN)
+  band(out, u, 0.22, 0.78, 0.5, 0.56, 0x5a3a20)
+  band(out, u, 0.38, 0.62, 0.04, 0.27, SKIN)
+  if (u >= 0.42 && u < 0.48) out.push([0.12, 0.16, 0xffe050])
+  if (u >= 0.52 && u < 0.58) out.push([0.12, 0.16, 0xffe050])
+  band(out, u, 0.42, 0.58, 0.2, 0.23, 0x3a2a14)
+  band(out, u, 0.25, 0.42, 0.76, 1, 0x6a5a34)
+  band(out, u, 0.58, 0.75, 0.76, 1, 0x6a5a34)
+  band(out, u, 0.07, 0.2, 0.28, 0.66, SKIN)
+  band(out, u, 0.8, 0.93, 0.28, 0.66, SKIN)
+  band(out, u, 0.86, 0.98, 0.0, 0.44, 0x6e4724)
+  return out
+}
+
+function wardenShape(u) {
+  const out = []
+  const ARMOR = 0x3c3e48
+  const TRIM = 0xc8a030
+  band(out, u, 0.34, 0.39, 0.0, 0.12, TRIM)
+  band(out, u, 0.61, 0.66, 0.0, 0.12, TRIM)
+  band(out, u, 0.38, 0.62, 0.06, 0.24, ARMOR)
+  if (u >= 0.42 && u < 0.47) out.push([0.13, 0.17, RED])
+  if (u >= 0.53 && u < 0.58) out.push([0.13, 0.17, RED])
+  band(out, u, 0.14, 0.86, 0.24, 0.36, ARMOR)
+  band(out, u, 0.14, 0.86, 0.24, 0.27, TRIM)
+  band(out, u, 0.24, 0.76, 0.36, 0.74, ARMOR)
+  band(out, u, 0.46, 0.54, 0.36, 0.68, TRIM)
+  band(out, u, 0.22, 0.44, 0.74, 1, 0x262830)
+  band(out, u, 0.56, 0.78, 0.74, 1, 0x262830)
+  band(out, u, 0.84, 0.92, 0.02, 0.62, 0xb8c0cc)
+  band(out, u, 0.78, 0.98, 0.58, 0.63, TRIM)
+  band(out, u, 0.86, 0.9, 0.63, 0.76, 0x6e4724)
+  return out
+}
+
+const SPRITES = {
+  key: { shape: keyShape, size: 0.42, lift: 0.18, glow: 0.5 },
+  exit: { shape: exitShape, size: 0.85, lift: 0, glow: 0.6 },
+  gold: { shape: goldShape, size: 0.32, lift: 0, glow: 0.35 },
+  potion: { shape: bottleShape(0xe0403a), size: 0.34, lift: 0, glow: 0.35 },
+  oil: { shape: bottleShape(0xe0a030), size: 0.34, lift: 0, glow: 0.35 },
+  chest: { shape: chestShape, size: 0.55, lift: 0, glow: 0.3 },
+  shrine: { shape: shrineShape, size: 0.68, lift: 0, glow: 0.45 },
+  merchant: { shape: merchantShape, size: 0.85, lift: 0, glow: 0.35 },
+  lever: { shape: leverShape, size: 0.6, lift: 0, glow: 0.25 },
+  spikes: { shape: spikesShape, size: 0.8, lift: 0, glow: 0 },
+  rat: { shape: ratShape, size: 0.5, lift: 0, glow: 0 },
+  slime: { shape: slimeShape, size: 0.7, lift: 0, glow: 0 },
+  slimelet: { shape: slimeShape, size: 0.42, lift: 0, glow: 0 },
+  wisp: { shape: wispShape, size: 0.45, lift: 0.22, glow: 0.55 },
+  mimic: { shape: mimicShape, size: 0.6, lift: 0, glow: 0.2 },
+  skeleton: { shape: skeletonShape, size: 0.86, lift: 0, glow: 0 },
+  brute: { shape: bruteShape, size: 0.96, lift: 0, glow: 0 },
+  warden: { shape: wardenShape, size: 1.0, lift: 0, glow: 0.15 }
+}
+
+// ---------- baked sprite columns ----------
+const SPRITE_SLICES = 256
+const BAKED_SLICE_PX = 2
+
+function bakeShape(fn) {
+  const table = new Array(SPRITE_SLICES)
+  for (let i = 0; i < SPRITE_SLICES; i++) table[i] = fn((i + 0.5) / SPRITE_SLICES)
+  return table
+}
+
+const BAKED = {}
+for (const k in SPRITES) {
+  if (k === 'lever' || k === 'spikes') continue // these depend on their own state
+  BAKED[k] = bakeShape(SPRITES[k].shape)
+  SPRITES[k].baked = BAKED[k]
+}
+// ---- page\gen.js ----
+// Depth Crawl — procedural floor generation and monster factory
+function makeMon(t, x, y, depth) {
+  const d = MONS[t]
+  const hp = Math.round(d.hp * (1 + 0.2 * (depth - 1)))
+  return { t, x, y, fx: x, fy: y, hp, max: hp, awake: false, wind: 0, tick: 0, flash: 0 }
+}
+
 function genFloor(depth, seed) {
   const R = mulberry32(seed)
   const ri = (a, b) => a + Math.floor(R() * (b - a + 1))
@@ -502,6 +626,7 @@ function genFloor(depth, seed) {
     }
     return arr
   }
+
   const g = []
   for (let y = 0; y < MH; y++) g.push(new Array(MW).fill('#'))
 
@@ -620,7 +745,6 @@ function genFloor(depth, seed) {
       for (const d of dirs) {
         const n = nook(c[0], c[1], d)
         if (!n || taken[key(n.bx, n.by)]) continue
-        // the new wall must not also touch another nook (breaking it could bypass the locked door)
         let clash = false
         for (let k = 0; k < 4; k++) {
           const nx = n.wx + DX[k]
@@ -659,12 +783,16 @@ function genFloor(depth, seed) {
   const free = (c) => !taken[key(c[0], c[1])]
 
   // key: far from the start and not right next to the door
+  let keyX = -1
+  let keyY = -1
   if (ex) {
     let kc = shuffle(cells.filter((c) => free(c) && c[2] >= maxD * 0.4 && Math.abs(c[0] - doorX) + Math.abs(c[1] - doorY) >= 5))
     if (!kc.length) kc = cells.filter(free).sort((a, b) => b[2] - a[2])
     const c = kc[0]
-    its.push({ k: 'key', x: c[0], y: c[1] })
-    taken[key(c[0], c[1])] = true
+    keyX = c[0]
+    keyY = c[1]
+    its.push({ k: 'key', x: keyX, y: keyY })
+    taken[key(keyX, keyY)] = true
   }
 
   // secret nook behind a cracked wall, with a chest
@@ -695,6 +823,16 @@ function genFloor(depth, seed) {
     }
   }
 
+  const placeInRoom = (k, extra) => {
+    const openRooms = shuffle(rooms.slice(1).filter((r) => !taken[key(r.cx, r.cy)] && dist[r.cy][r.cx] > 0))
+    if (!openRooms.length) return null
+    const r = openRooms[0]
+    const it = Object.assign({ k, x: r.cx, y: r.cy }, extra || {})
+    its.push(it)
+    taken[key(r.cx, r.cy)] = true
+    return it
+  }
+
   const placeRandom = (k, extra, minDist) => {
     const c = shuffle(cells.filter((c) => free(c) && c[2] >= (minDist || 1)))[0]
     if (!c) return null
@@ -702,6 +840,21 @@ function genFloor(depth, seed) {
     its.push(it)
     taken[key(c[0], c[1])] = true
     return it
+  }
+
+  // shrine: risk-reward altar in a room
+  if (R() < 0.55) {
+    placeInRoom('shrine', { kind: pick(['blood', 'flame', 'fortune']) })
+  }
+
+  // wandering merchant: guaranteed on floors 2, 5, 8... or 30% chance on other floors >= 2
+  if (depth >= 2 && (depth % 3 === 2 || R() < 0.3)) {
+    placeInRoom('merchant', { pot: true, oil: true, upg: true })
+  }
+
+  // open-room chest (floor 2+): 50% chance it's a Mimic!
+  if (depth >= 2 && R() < 0.45) {
+    placeInRoom('chest', { mimic: R() < 0.5 })
   }
 
   // spikes in corridors
@@ -728,8 +881,32 @@ function genFloor(depth, seed) {
   placeRandom('oil')
   if (R() < 0.4) placeRandom('oil')
 
+  // milestone boss every 5th floor (guards the key, or the farthest tile from start)
+  let hasBoss = false
+  if (depth % 5 === 0) {
+    const bossCandidates = cells.filter((c) => free(c) && c[2] >= 5)
+    if (bossCandidates.length) {
+      if (keyX >= 0) {
+        bossCandidates.sort((a, b) => (Math.abs(a[0] - keyX) + Math.abs(a[1] - keyY)) - (Math.abs(b[0] - keyX) + Math.abs(b[1] - keyY)))
+      } else {
+        bossCandidates.sort((a, b) => b[2] - a[2])
+      }
+      const bc = bossCandidates[0]
+      ms.push(makeMon('warden', bc[0], bc[1], depth))
+      taken[key(bc[0], bc[1])] = true
+      hasBoss = true
+    }
+  }
+
   // monsters
-  const pool = depth === 1 ? ['rat', 'rat', 'rat', 'slime', 'slime'] : depth === 2 ? ['rat', 'rat', 'slime', 'slime', 'skeleton', 'skeleton'] : depth < 5 ? ['rat', 'rat', 'slime', 'skeleton', 'skeleton', 'skeleton', 'brute'] : ['rat', 'slime', 'skeleton', 'skeleton', 'skeleton', 'brute', 'brute']
+  const pool =
+    depth === 1
+      ? ['rat', 'rat', 'rat', 'slime', 'slime']
+      : depth === 2
+      ? ['rat', 'rat', 'slime', 'wisp', 'skeleton', 'skeleton']
+      : depth < 5
+      ? ['rat', 'slime', 'wisp', 'wisp', 'skeleton', 'skeleton', 'brute']
+      : ['slime', 'wisp', 'wisp', 'skeleton', 'skeleton', 'brute', 'brute']
   const count = Math.min(12, 3 + Math.floor(depth * 1.3))
   for (let i = 0; i < count; i++) {
     const t = pick(pool)
@@ -738,7 +915,6 @@ function genFloor(depth, seed) {
     ms.push(makeMon(t, c[0], c[1], depth))
     taken[key(c[0], c[1])] = true
     if (t === 'rat') {
-      // rats come in pairs
       for (let k = 0; k < 4; k++) {
         const nx = c[0] + DX[k]
         const ny = c[1] + DY[k]
@@ -759,13 +935,471 @@ function genFloor(depth, seed) {
       break
     }
   }
-  return { g, items: its, mons: ms, sx, sy, face }
+  return { g, items: its, mons: ms, sx, sy, face, hasBoss }
+}
+// ---- page\render.js ----
+// Depth Crawl — raycaster, sprite renderer, shading cache, and automap
+const shadeCache = {}
+const zbuf = []
+let canvasFailures = 0
+
+function clearShadeCache() {
+  for (const k in shadeCache) delete shadeCache[k]
 }
 
-function makeMon(t, x, y, depth) {
-  const d = MONS[t]
-  const hp = Math.round(d.hp * (1 + 0.2 * (depth - 1)))
-  return { t, x, y, fx: x, fy: y, hp, max: hp, awake: false, wind: 0, tick: 0, flash: 0 }
+function fogLevel(d, fogC) {
+  return Math.round((1 / (1 + fogC * d * d)) * FOG_LEVELS)
+}
+
+function shade(c, level) {
+  const key = c * 32 + level
+  let v = shadeCache[key]
+  if (v === undefined) {
+    v = scale(c, level / FOG_LEVELS)
+    shadeCache[key] = v
+  }
+  return v
+}
+
+function mapCell(map, x, y) {
+  if (x < 0 || y < 0 || x >= MW || y >= MH) return '#'
+  return map[y][x]
+}
+
+function monK(anim) {
+  return anim && anim.mon ? ease(anim.t / anim.dur) : 1
+}
+
+function render(ctx) {
+  const { cv, W, VH, HOR, cam, map, seen, fogC, colW, anim, depth } = ctx
+  // fast chunky columns while moving, one crisp 2 px frame once the view settles
+  const stepW = anim ? colW : Math.min(colW, 2)
+  const biome = getBiome(depth)
+  let seenChanged = false
+
+  try {
+    cv.clear({ x: 0, y: 0, w: W, h: VH })
+    const dirX = Math.cos(cam.a)
+    const dirY = Math.sin(cam.a)
+    const plX = -dirY * FOV_PLANE
+    const plY = dirX * FOV_PLANE
+    const cols = Math.ceil(W / stepW)
+    const px = cam.x
+    const py = cam.y
+
+    let runX = 0
+    let runTop = -1
+    let runBot = -1
+    let runColor = -1
+    const flush = (endX) => {
+      if (runColor >= 0 && runBot > runTop) {
+        cv.drawRect({ x1: runX, y1: runTop, x2: endX - 1, y2: runBot, color: runColor })
+      }
+    }
+
+    for (let c = 0; c < cols; c++) {
+      const sx = c * stepW
+      const camX = (2 * (sx + stepW / 2)) / W - 1
+      const rdx = dirX + plX * camX
+      const rdy = dirY + plY * camX
+      let mx = Math.floor(px)
+      let my = Math.floor(py)
+      const ddx = rdx === 0 ? 1e9 : Math.abs(1 / rdx)
+      const ddy = rdy === 0 ? 1e9 : Math.abs(1 / rdy)
+      const stepX = rdx < 0 ? -1 : 1
+      const stepY = rdy < 0 ? -1 : 1
+      let sdx = rdx < 0 ? (px - mx) * ddx : (mx + 1 - px) * ddx
+      let sdy = rdy < 0 ? (py - my) * ddy : (my + 1 - py) * ddy
+      let side = 0
+      let hit = '#'
+      let n = 0
+      for (; n < MAX_DEPTH; n++) {
+        if (sdx < sdy) {
+          sdx += ddx
+          mx += stepX
+          side = 0
+        } else {
+          sdy += ddy
+          my += stepY
+          side = 1
+        }
+        const ch = mapCell(map, mx, my)
+        const dcur = side === 0 ? sdx - ddx : sdy - ddy
+        const lit = fogLevel(dcur, fogC) > 0
+        if (lit && mx >= 0 && my >= 0 && mx < MW && my < MH && !seen[my][mx]) {
+          seen[my][mx] = true
+          seenChanged = true
+        }
+        if (solid(ch)) {
+          hit = ch
+          break
+        }
+        if (!lit) {
+          n = MAX_DEPTH
+          break
+        }
+      }
+      let dist = side === 0 ? sdx - ddx : sdy - ddy
+      if (n >= MAX_DEPTH) dist = 1e9
+      if (dist < 0.05) dist = 0.05
+      zbuf[c] = dist
+
+      let top = 0
+      let bot = 0
+      let color = -1
+      const level = fogLevel(dist, fogC)
+      if (level > 0) {
+        const h = VH / dist
+        top = Math.max(0, Math.round(HOR - h / 2))
+        bot = Math.min(VH, Math.round(HOR + h / 2))
+        let wx = side === 0 ? py + dist * rdy : px + dist * rdx
+        wx -= Math.floor(wx)
+        let base
+        if (hit === 'D') {
+          const plank = (wx * 4) % 1
+          base = wx < 0.06 || wx > 0.94 || plank < 0.08 ? WOOD_SEAM[side] : WOOD[side]
+          if (wx > 0.7 && wx < 0.8) base = side ? 0xb08a20 : 0xd4a82a
+        } else if (hit === 'G') {
+          base = (wx * 6) % 1 < 0.4 ? IRON_BAR[side] : IRON[side]
+        } else if (hit === 'C') {
+          base = Math.abs(wx - 0.32) < 0.03 || Math.abs(wx - 0.64) < 0.025 || wx < 0.05 || wx > 0.95 ? biome.seam[side] : biome.crack[side]
+        } else {
+          base = wx < 0.05 || wx > 0.95 || Math.abs(wx - 0.5) < 0.025 ? biome.seam[side] : biome.stone[side]
+        }
+        color = shade(base, level)
+      }
+      if (color !== runColor || top !== runTop || bot !== runBot) {
+        flush(sx)
+        runX = sx
+        runTop = top
+        runBot = bot
+        runColor = color
+      }
+    }
+    flush(Math.min(W, cols * stepW))
+
+    drawSprites(ctx, dirX, dirY, plX, plY, cols, stepW)
+    canvasFailures = 0
+  } catch (e) {
+    canvasFailures++
+    if (canvasFailures === 1 || canvasFailures % 50 === 0) console.log('DEPTH CRAWL canvas error: ' + e)
+  }
+
+  return seenChanged
+}
+
+function drawSprites(ctx, dirX, dirY, plX, plY, cols, stepW) {
+  const { cv, W, VH, HOR, cam, items, mons, fogC, anim } = ctx
+  const plane2 = plX * plX + plY * plY
+  const list = []
+  const k = monK(anim)
+  const add = (obj, x, y, def) => {
+    const rx = x - cam.x
+    const ry = y - cam.y
+    const depth = rx * dirX + ry * dirY
+    if (depth < 0.25) return
+    const camX = (rx * plX + ry * plY) / (depth * plane2)
+    if (camX < -2 || camX > 2) return
+    list.push({ obj, def, depth, sx: ((camX + 1) / 2) * W })
+  }
+  for (let i = 0; i < items.length; i++) add(items[i], items[i].x + 0.5, items[i].y + 0.5, SPRITES[items[i].k])
+  for (let i = 0; i < mons.length; i++) {
+    const m = mons[i]
+    add(m, m.fx + (m.x - m.fx) * k + 0.5, m.fy + (m.y - m.fy) * k + 0.5, SPRITES[m.t])
+  }
+  list.sort((a, b) => b.depth - a.depth)
+
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i]
+    const def = it.def
+    const unit = VH / it.depth
+    const size = unit * def.size
+    const floorY = HOR + unit / 2
+    const top = floorY - size - unit * def.lift
+    const left = it.sx - size / 2
+    const level = Math.max(fogLevel(it.depth, fogC), Math.round(def.glow * FOG_LEVELS * (fogC > 1 ? 0.5 : 1)))
+    if (level <= 0) continue
+    const o = it.obj
+    const flash = o.flash > 0
+    const wind = o.wind > 0
+    const c0 = Math.max(0, Math.floor(left / stepW))
+    const c1 = Math.min(cols - 1, Math.floor((left + size) / stepW))
+    const baked = def.baked && size <= SPRITE_SLICES * BAKED_SLICE_PX ? def.baked : null
+    let open = {}
+    for (let c = c0; c <= c1 + 1; c++) {
+      const cur = {}
+      if (c <= c1 && it.depth < zbuf[c]) {
+        const u = (c * stepW + stepW / 2 - left) / size
+        if (u >= 0 && u < 1) {
+          const parts = baked
+            ? baked[Math.max(0, Math.min(SPRITE_SLICES - 1, Math.round(u * SPRITE_SLICES - 0.5)))]
+            : def.shape(u, o, ctx)
+          for (let p = 0; p < parts.length; p++) {
+            const y1 = Math.max(0, Math.round(top + parts[p][0] * size))
+            const y2 = Math.min(VH, Math.round(top + parts[p][1] * size))
+            if (y2 <= y1) continue
+            let col = parts[p][2]
+            if (flash) col = WHITE
+            else if (wind) col = mix(col, 0xff2020, 0.35)
+            col = shade(col, flash ? FOG_LEVELS : level)
+            cur[y1 + ':' + y2 + ':' + col] = { y1, y2, col }
+          }
+        }
+      }
+      for (const key in open) {
+        if (!cur[key]) {
+          const r = open[key]
+          cv.drawRect({ x1: r.x0, y1: r.y1, x2: c * stepW - 1, y2: r.y2, color: r.col })
+          delete open[key]
+        }
+      }
+      for (const key in cur) if (!open[key]) open[key] = { x0: c * stepW, y1: cur[key].y1, y2: cur[key].y2, col: cur[key].col }
+    }
+  }
+}
+
+function cellColor(map, items, x, y) {
+  const c = map[y][x]
+  if (c === '#' || c === 'C') return 0x5a5146
+  if (c === 'D') return 0x8c5a2e
+  if (c === 'G') return 0x7a808a
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (it.x === x && it.y === y) {
+      if (it.k === 'key') return GOLD
+      if (it.k === 'exit') return CYAN
+      if (it.k === 'chest') return 0xb08a40
+      if (it.k === 'shrine') return PURPLE
+      if (it.k === 'merchant') return GREEN
+      if (it.k === 'lever') return 0x9a7ad0
+      if (it.k === 'spikes') return 0x6a6e76
+    }
+  }
+  return 0x2a251f
+}
+
+function drawAutomap(mapCv, map, seen, items) {
+  try {
+    mapCv.clear({ x: 0, y: 0, w: MW * MAP_CELL, h: MH * MAP_CELL })
+    for (let y = 0; y < MH; y++) {
+      let x0 = -1
+      let col = -1
+      for (let x = 0; x <= MW; x++) {
+        const c = x < MW && seen[y][x] ? cellColor(map, items, x, y) : -1
+        if (c !== col) {
+          if (col >= 0) {
+            mapCv.drawRect({ x1: x0 * MAP_CELL, y1: y * MAP_CELL, x2: x * MAP_CELL - 1, y2: y * MAP_CELL + MAP_CELL - 1, color: col })
+          }
+          x0 = x
+          col = c
+        }
+      }
+    }
+  } catch (e) {
+    console.log('DEPTH CRAWL automap error: ' + e)
+  }
+}
+// ---- page\index.js ----
+// Depth Crawl — a first-person roguelite dungeon crawler for Zepp OS (API 4.0, built for Amazfit Bip 6)
+
+
+
+
+
+
+
+
+// ---------- module state ----------
+let W, H, VY, VH, HOR
+let cv = null
+let mapCv = null
+let timer = null
+let running = false
+let timeSensor = null
+let stepSensor = null
+let vibrator = null
+let storage = null
+let lastTick = 0
+let step = 'start'
+
+let screen = 'menu' // menu | howto | play | boon | dead | pause | shrine | merchant | records | settings | confirm | reset
+let phase = 'idle' // idle | anim | ring
+let howPage = 0
+
+function defaultMeta() {
+  return {
+    best: 0,
+    bestGold: 0,
+    daily: { day: 0, best: 0 },
+    lastSteps: -1,
+    stepBank: 0,
+    col: 0,
+    runs: 0,
+    totalKills: 0,
+    wardensSlain: 0,
+    mimicsSlain: 0,
+    totalStepsFuel: 0,
+    vib: Object.assign({}, VIB_DEFAULT)
+  }
+}
+let meta = defaultMeta()
+let run = null
+let map = []
+let seen = []
+let items = []
+let mons = []
+let pending = []
+const P = { x: 1, y: 1, face: 0 }
+const cam = { x: 1.5, y: 1.5, a: 0 }
+let anim = null
+let ring = null
+let queued = null
+let dirty = true
+let mapDirty = true
+let touch = null
+let lastGesture = { t: 0, dir: '' }
+let msgUntil = 0
+let floatUntil = 0
+let flashUntil = 0
+let lastStepPoll = 0
+let colW = COL_WIDTHS[0]
+let fogC = 0.18
+let lightBucket = -1
+let lightBiome = -1
+let overlayActions = []
+let overlayBack = null
+let overlayOutside = null
+let overlayPanel = null
+let lastFlicker = 0
+let boonChoices = []
+let boonFromChest = false
+let chestPending = false
+let mapX0 = 0
+let mapY0 = 0
+
+const ui = {}
+
+// ---------- helpers ----------
+function now() {
+  try {
+    if (!timeSensor) timeSensor = new Time()
+    return timeSensor.getTime()
+  } catch (e) {
+    return Date.now()
+  }
+}
+
+function dayKey() {
+  try {
+    if (!timeSensor) timeSensor = new Time()
+    return timeSensor.getFullYear() * 10000 + timeSensor.getMonth() * 100 + timeSensor.getDate()
+  } catch (e) {
+    const d = new Date()
+    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate()
+  }
+}
+
+function buzz(kind, cat) {
+  const v = meta.vib
+  if (!v.on) return
+  if (cat === 'combat' ? !v.combat : cat === 'beat' ? !v.beat : cat === 'test' ? false : !v.events) return
+  const lvl = clamp((kind === 'strong' ? 2 : kind === 'mid' ? 1 : 0) + v.power - 1, 0, 2)
+  try {
+    if (!vibrator) vibrator = new Vibrator()
+    const mode = lvl === 2 ? VIBRATOR_SCENE_SHORT_STRONG : lvl === 1 ? VIBRATOR_SCENE_SHORT_MIDDLE : VIBRATOR_SCENE_SHORT_LIGHT
+    vibrator.stop()
+    vibrator.start({ mode })
+  } catch (e) {
+    // no vibration: play silently
+  }
+}
+
+function heartbeat() {
+  buzz('light', 'beat')
+  try {
+    setTimeout(() => buzz('light', 'beat'), 230)
+  } catch (e) {
+    // one beat is enough
+  }
+}
+
+function readSteps() {
+  try {
+    if (!stepSensor) stepSensor = new Step()
+    const v = stepSensor.getCurrent()
+    return typeof v === 'number' ? v : -1
+  } catch (e) {
+    return -1
+  }
+}
+
+// ---------- widgets ----------
+function wrap(w, color) {
+  return { w, v: true, t: null, c: color === undefined ? null : color, m: null }
+}
+function mkText(x, y, w, h, size, color, wrapText, alignH) {
+  const opts = { x, y, w, h, text: '', text_size: size, color, align_h: alignH === undefined ? align.CENTER_H : alignH, align_v: align.CENTER_V }
+  if (wrapText) opts.text_style = text_style.WRAP
+  return wrap(createWidget(widget.TEXT, opts), color)
+}
+function mkRect(x, y, w, h, color, radius) {
+  return wrap(createWidget(widget.FILL_RECT, { x, y, w, h, radius: radius || 0, color }), color)
+}
+function mkStroke(x, y, w, h, color, radius, lw) {
+  return wrap(createWidget(widget.STROKE_RECT, { x, y, w, h, radius: radius || 0, line_width: lw || 2, color }), color)
+}
+function setText(o, value) {
+  if (o.t === value) return
+  o.t = value
+  o.w.setProperty(prop.TEXT, value)
+}
+function setColor(o, value) {
+  if (o.c === value) return
+  o.c = value
+  o.w.setProperty(prop.COLOR, value)
+}
+function setVisible(o, value) {
+  if (o.v === value) return
+  o.v = value
+  o.w.setProperty(prop.VISIBLE, value)
+}
+function setMore(o, values, sig) {
+  const key = sig || JSON.stringify(values)
+  if (o.m === key) return
+  o.m = key
+  o.w.setProperty(prop.MORE, values)
+}
+function setBar(o, x, y, fullW, h, frac, color) {
+  const w = Math.max(0, Math.round(fullW * clamp(frac, 0, 1)))
+  setVisible(o, w > 0)
+  if (w > 0) setMore(o, { x, y, w, h, radius: Math.min(h / 2, w / 2), color })
+}
+function inBox(x, y, b) {
+  return x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]
+}
+
+// ---------- map queries ----------
+function cell(x, y) {
+  if (x < 0 || y < 0 || x >= MW || y >= MH) return '#'
+  return map[y][x]
+}
+
+function itemAt(x, y) {
+  for (let i = 0; i < items.length; i++) if (items[i].x === x && items[i].y === y) return items[i]
+  return null
+}
+
+function monAt(x, y) {
+  for (let i = 0; i < mons.length; i++) if (mons[i].x === x && mons[i].y === y) return mons[i]
+  return null
+}
+
+function solidItem(it) {
+  return it && (it.k === 'chest' || it.k === 'lever' || it.k === 'shrine' || it.k === 'merchant')
+}
+
+function spikesUp() {
+  return run && run.turn % 2 === 0
 }
 
 // ---------- runs and floors ----------
@@ -801,13 +1435,14 @@ function newRun(daily) {
   run.daily = !!daily
   run.day = day
   run.seed = daily ? day * 7919 : Math.floor(Math.random() * 1e9)
+  meta.runs++
+  saveMeta()
   chestPending = false
   lastStepPollReset()
   enterFloor()
 }
 
 function lastStepPollReset() {
-  // only steps walked from now on count for this run
   const s = readSteps()
   if (s >= 0) meta.lastSteps = s
   meta.stepBank = 0
@@ -825,16 +1460,17 @@ function enterFloor() {
   P.face = f.face
   run.key = false
   chestPending = false
-  for (const k in shadeCache) delete shadeCache[k] // the exit glow and red tints would pile up otherwise
+  clearShadeCache()
   resetView()
   setScreen('play')
-  say('FLOOR ' + run.depth, GOLD, 1.6)
+  const biome = getBiome(run.depth)
+  if (f.hasBoss) say('FLOOR ' + run.depth + ' · WARDEN!', RED, 2.2)
+  else say('FLOOR ' + run.depth + ' · ' + biome.name, GOLD, 1.8)
   setVisible(ui.hint, run.depth === 1)
   recordBest()
   saveRun()
 }
 
-// best floor / best gold / daily best are recorded as soon as they happen, not only on death
 function recordBest() {
   if (!run) return
   let changed = false
@@ -866,6 +1502,7 @@ function resetView() {
   pending = []
   phase = 'idle'
   lightBucket = -1
+  lightBiome = -1
   dirty = true
   mapDirty = true
   hideRings()
@@ -892,16 +1529,24 @@ function loadMeta() {
       console.log('DEPTH CRAWL bad meta: ' + e)
     }
   }
-  // repair anything missing or the wrong shape, so a bad save cannot break the menu
   const d = defaultMeta()
-  if (typeof meta.best !== 'number' || !isFinite(meta.best) || meta.best < 0) meta.best = d.best
-  if (typeof meta.bestGold !== 'number' || !isFinite(meta.bestGold) || meta.bestGold < 0) meta.bestGold = d.bestGold
+  const fixNum = (k, min) => {
+    if (typeof meta[k] !== 'number' || !isFinite(meta[k]) || meta[k] < min) meta[k] = d[k]
+  }
+  fixNum('best', 0)
+  fixNum('bestGold', 0)
+  fixNum('stepBank', 0)
+  fixNum('runs', 0)
+  fixNum('totalKills', 0)
+  fixNum('wardensSlain', 0)
+  fixNum('mimicsSlain', 0)
+  fixNum('totalStepsFuel', 0)
   meta.daily = meta.daily && typeof meta.daily === 'object' ? { day: Number(meta.daily.day) || 0, best: Number(meta.daily.best) || 0 } : d.daily
   if (typeof meta.lastSteps !== 'number' || !isFinite(meta.lastSteps)) meta.lastSteps = -1
-  if (typeof meta.stepBank !== 'number' || !isFinite(meta.stepBank) || meta.stepBank < 0) meta.stepBank = 0
   if (typeof meta.col !== 'number' || !isFinite(meta.col)) meta.col = 0
   meta.col = ((meta.col % COL_WIDTHS.length) + COL_WIDTHS.length) % COL_WIDTHS.length
-  meta.vib = Object.assign({}, VIB_DEFAULT, meta.vib && typeof meta.vib === 'object' ? meta.vib : {}) // older saves have no vibration settings
+  delete meta.idleHQ // idle views are always crisp now
+  meta.vib = Object.assign({}, VIB_DEFAULT, meta.vib && typeof meta.vib === 'object' ? meta.vib : {})
   colW = COL_WIDTHS[meta.col]
 }
 
@@ -935,7 +1580,6 @@ function saveRun() {
       items,
       mons: mons.map((m) => ({ t: m.t, x: m.x, y: m.y, hp: m.hp, max: m.max, awake: m.awake, wind: m.wind, tick: m.tick })),
       p: [P.x, P.y, P.face],
-      // the step counter travels with the run so a crash cannot re-grant the same steps as fuel
       steps: { last: meta.lastSteps, bank: meta.stepBank }
     }
     storage.setItem('run', JSON.stringify(s))
@@ -952,7 +1596,6 @@ function hasSavedRun() {
   }
 }
 
-// a quick shape check: anything unexpected is discarded rather than crashing the game
 function validRun(s) {
   if (!s || typeof s !== 'object') return false
   if (s.v !== undefined && s.v !== SAVE_VERSION) return false
@@ -998,9 +1641,10 @@ function loadRun() {
     chestPending = false
     if (s.steps && typeof s.steps.last === 'number') meta.lastSteps = s.steps.last
     if (s.steps && typeof s.steps.bank === 'number') meta.stepBank = s.steps.bank
+    clearShadeCache()
     resetView()
     setScreen('play')
-    say('FLOOR ' + run.depth, GOLD, 1.4)
+    say('FLOOR ' + run.depth + ' · ' + getBiome(run.depth).name, GOLD, 1.4)
     pollSteps()
     return true
   } catch (e) {
@@ -1020,7 +1664,7 @@ function pollSteps() {
     meta.lastSteps = s
     return
   }
-  const delta = s >= meta.lastSteps ? s - meta.lastSteps : s // the counter resets at midnight
+  const delta = s >= meta.lastSteps ? s - meta.lastSteps : s
   meta.lastSteps = s
   if (!run || run.dead || delta <= 0) return
   meta.stepBank += delta
@@ -1030,423 +1674,16 @@ function pollSteps() {
   const before = run.torch
   run.torch = Math.min(run.torchMax, run.torch + fuel)
   const got = run.torch - before
+  if (got > 0) {
+    meta.totalStepsFuel += got
+    saveMeta()
+  }
   if (got >= 3 && screen === 'play') say('Walking: torch +' + got, ORANGE)
   updateLight()
   updateHud()
 }
 
-// ---------- sprites ----------
-// shape(u, obj) returns vertical pieces [v0, v1, colour] at horizontal position u (0..1 across the sprite box)
-function dome(u, cx, rx, hgt, color) {
-  const du = (u - cx) / rx
-  if (Math.abs(du) > 1) return null
-  const h = hgt * Math.sqrt(1 - du * du)
-  return [1 - h, 1, color]
-}
-
-function band(out, u, u0, u1, v0, v1, color) {
-  if (u >= u0 && u < u1) out.push([v0, v1, color])
-}
-
-function keyShape(u) {
-  const out = []
-  const du = (u - 0.5) / 0.16
-  if (Math.abs(du) <= 1) {
-    const half = Math.sqrt(1 - du * du) * 0.16
-    const inner = Math.abs(du) < 0.5 ? Math.sqrt(1 - (du / 0.5) * (du / 0.5)) * 0.07 : 0
-    if (inner > 0) {
-      out.push([0.3 - half, 0.3 - inner, GOLD])
-      out.push([0.3 + inner, 0.3 + half, GOLD])
-    } else out.push([0.3 - half, 0.3 + half, GOLD])
-  }
-  band(out, u, 0.45, 0.55, 0.46, 0.92, 0xe0b030)
-  if (u > 0.55 && u <= 0.68) {
-    out.push([0.74, 0.8, 0xe0b030])
-    out.push([0.85, 0.92, 0xe0b030])
-  }
-  return out
-}
-
-function exitShape(u) {
-  const du = Math.abs(u - 0.5) / 0.5
-  if (du > 1) return []
-  const top = 0.3 * (1 - Math.sqrt(1 - du * du))
-  if (du > 0.72) return [[top, 1, CYAN]]
-  const innerTop = 0.3 * (1 - Math.sqrt(Math.max(0, 1 - (du / 0.72) * (du / 0.72)))) + 0.12
-  return [
-    [top, innerTop, CYAN],
-    [innerTop, 1, mix(0x123a6a, 0x2a7ac0, 1 - du)]
-  ]
-}
-
-function goldShape(u) {
-  const out = []
-  const d = dome(u, 0.5, 0.4, 0.38, 0xd4a020)
-  if (d) out.push(d)
-  const t = dome(u, 0.45, 0.18, 0.3, GOLD)
-  if (t) out.push([t[0], t[0] + 0.08, 0xfff0a0])
-  return out
-}
-
-function bottleShape(color) {
-  return (u) => {
-    const out = []
-    band(out, u, 0.42, 0.58, 0.06, 0.14, 0x8c5a2e)
-    band(out, u, 0.44, 0.56, 0.14, 0.4, 0xd8d8e0)
-    const du = (u - 0.5) / 0.32
-    if (Math.abs(du) <= 1) {
-      const h = Math.sqrt(1 - du * du) * 0.3
-      out.push([0.68 - h, 0.68 + h, color])
-      if (du < -0.2 && du > -0.6) out.push([0.6 - h * 0.5, 0.64 - h * 0.5, WHITE])
-    }
-    return out
-  }
-}
-
-function chestShape(u) {
-  const out = []
-  if (u < 0.08 || u > 0.92) return out
-  out.push([0.3, 0.5, 0x8c5a2e])
-  out.push([0.5, 0.57, GOLD])
-  out.push([0.57, 1, 0x6e4724])
-  band(out, u, 0.44, 0.56, 0.45, 0.66, 0xffe070)
-  return out
-}
-
-function leverShape(u, it) {
-  const out = []
-  band(out, u, 0.3, 0.7, 0.86, 1, 0x60646c)
-  const dir = it.on ? 1 : -1
-  const t = ((u - 0.5) * dir) / 0.25
-  if (t >= -0.1 && t <= 1) {
-    const v = 0.86 - 0.5 * clamp(t, 0, 1)
-    out.push([v - 0.05, v + 0.05, 0x8c5a2e])
-  }
-  const kx = 0.5 + dir * 0.27
-  band(out, u, kx - 0.06, kx + 0.06, 0.28, 0.4, it.on ? GREEN : RED)
-  return out
-}
-
-function spikesShape(u, it) {
-  if (!spikesUp()) {
-    const hole = (u * 5) % 1 > 0.35 && (u * 5) % 1 < 0.65
-    return [[0.94, 1, hole ? 0x202226 : 0x555a60]]
-  }
-  const tri = (u * 5) % 1
-  const h = 1 - Math.abs(tri - 0.5) * 2
-  return [
-    [1 - 0.5 * h, 0.95, 0xc0c4cc],
-    [0.95, 1, 0x555a60]
-  ]
-}
-
-function ratShape(u) {
-  const out = []
-  const du = (u - 0.45) / 0.33
-  if (Math.abs(du) <= 1) {
-    const h = 0.16 * Math.sqrt(1 - du * du)
-    out.push([0.84 - h * 1.4, 0.84 + h * 0.8, 0x7a6a5a])
-  }
-  band(out, u, 0.16, 0.24, 0.66, 0.74, 0xc08a8a) // ear
-  band(out, u, 0.15, 0.2, 0.76, 0.8, RED) // eye
-  band(out, u, 0.78, 1, 0.9, 0.93, 0xc08a8a) // tail
-  return out
-}
-
-function slimeShape(u) {
-  const out = []
-  const d = dome(u, 0.5, 0.46, 0.62, 0x4dd06a)
-  if (d) {
-    out.push(d)
-    const hl = dome(u, 0.38, 0.12, 0.5, 0xa0f0b0)
-    if (hl) out.push([hl[0] + 0.04, hl[0] + 0.12, 0xa0f0b0])
-  }
-  band(out, u, 0.34, 0.42, 0.58, 0.68, 0x103018)
-  band(out, u, 0.58, 0.66, 0.58, 0.68, 0x103018)
-  return out
-}
-
-function skeletonShape(u) {
-  const out = []
-  const BONE = 0xe8e2d0
-  band(out, u, 0.38, 0.62, 0.0, 0.18, BONE)
-  if (u >= 0.42 && u < 0.47) out.push([0.06, 0.11, 0x201a14])
-  if (u >= 0.53 && u < 0.58) out.push([0.06, 0.11, 0x201a14])
-  band(out, u, 0.47, 0.53, 0.18, 0.6, BONE)
-  if (u >= 0.33 && u < 0.67) {
-    out.push([0.24, 0.27, BONE])
-    out.push([0.31, 0.34, BONE])
-    out.push([0.38, 0.41, BONE])
-  }
-  band(out, u, 0.38, 0.62, 0.58, 0.64, BONE)
-  band(out, u, 0.38, 0.44, 0.64, 1, BONE)
-  band(out, u, 0.56, 0.62, 0.64, 1, BONE)
-  band(out, u, 0.26, 0.32, 0.22, 0.56, BONE)
-  band(out, u, 0.68, 0.74, 0.22, 0.56, BONE)
-  band(out, u, 0.76, 0.8, 0.02, 0.56, 0xa0a8b4) // sword
-  band(out, u, 0.72, 0.84, 0.5, 0.54, 0x8c5a2e)
-  return out
-}
-
-function bruteShape(u) {
-  const out = []
-  const SKIN = 0x8a7a4a
-  band(out, u, 0.2, 0.8, 0.26, 0.76, SKIN)
-  band(out, u, 0.22, 0.78, 0.5, 0.56, 0x5a3a20) // belt
-  band(out, u, 0.38, 0.62, 0.04, 0.27, SKIN)
-  if (u >= 0.42 && u < 0.48) out.push([0.12, 0.16, 0xffe050])
-  if (u >= 0.52 && u < 0.58) out.push([0.12, 0.16, 0xffe050])
-  band(out, u, 0.42, 0.58, 0.2, 0.23, 0x3a2a14)
-  band(out, u, 0.25, 0.42, 0.76, 1, 0x6a5a34)
-  band(out, u, 0.58, 0.75, 0.76, 1, 0x6a5a34)
-  band(out, u, 0.07, 0.2, 0.28, 0.66, SKIN)
-  band(out, u, 0.8, 0.93, 0.28, 0.66, SKIN)
-  band(out, u, 0.86, 0.98, 0.0, 0.44, 0x6e4724) // club
-  return out
-}
-
-const SPRITES = {
-  key: { shape: keyShape, size: 0.42, lift: 0.18, glow: 0.5 },
-  exit: { shape: exitShape, size: 0.85, lift: 0, glow: 0.6 },
-  gold: { shape: goldShape, size: 0.32, lift: 0, glow: 0.35 },
-  potion: { shape: bottleShape(0xe0403a), size: 0.34, lift: 0, glow: 0.35 },
-  oil: { shape: bottleShape(0xe0a030), size: 0.34, lift: 0, glow: 0.35 },
-  chest: { shape: chestShape, size: 0.55, lift: 0, glow: 0.3 },
-  lever: { shape: leverShape, size: 0.6, lift: 0, glow: 0.25 },
-  spikes: { shape: spikesShape, size: 0.8, lift: 0, glow: 0 },
-  rat: { shape: ratShape, size: 0.5, lift: 0, glow: 0 },
-  slime: { shape: slimeShape, size: 0.7, lift: 0, glow: 0 },
-  slimelet: { shape: slimeShape, size: 0.42, lift: 0, glow: 0 },
-  skeleton: { shape: skeletonShape, size: 0.86, lift: 0, glow: 0 },
-  brute: { shape: bruteShape, size: 0.96, lift: 0, glow: 0 }
-}
-
-// ---------- rendering ----------
-function monK() {
-  return anim && anim.mon ? ease(anim.t / anim.dur) : 1
-}
-
-let canvasFailures = 0
-function render() {
-  try {
-    cv.clear({ x: 0, y: 0, w: W, h: VH })
-    const dirX = Math.cos(cam.a)
-    const dirY = Math.sin(cam.a)
-    const plX = -dirY * FOV_PLANE
-    const plY = dirX * FOV_PLANE
-    const cols = Math.ceil(W / colW)
-    const px = cam.x
-    const py = cam.y
-
-    let runX = 0
-    let runTop = -1
-    let runBot = -1
-    let runColor = -1
-    const flush = (endX) => {
-      if (runColor >= 0 && runBot > runTop) {
-        cv.drawRect({ x1: runX, y1: runTop, x2: endX - 1, y2: runBot, color: runColor })
-      }
-    }
-
-    for (let c = 0; c < cols; c++) {
-      const sx = c * colW
-      const camX = (2 * (sx + colW / 2)) / W - 1
-      const rdx = dirX + plX * camX
-      const rdy = dirY + plY * camX
-      let mx = Math.floor(px)
-      let my = Math.floor(py)
-      const ddx = rdx === 0 ? 1e9 : Math.abs(1 / rdx)
-      const ddy = rdy === 0 ? 1e9 : Math.abs(1 / rdy)
-      const stepX = rdx < 0 ? -1 : 1
-      const stepY = rdy < 0 ? -1 : 1
-      let sdx = rdx < 0 ? (px - mx) * ddx : (mx + 1 - px) * ddx
-      let sdy = rdy < 0 ? (py - my) * ddy : (my + 1 - py) * ddy
-      let side = 0
-      let hit = '#'
-      let n = 0
-      for (; n < MAX_DEPTH; n++) {
-        if (sdx < sdy) {
-          sdx += ddx
-          mx += stepX
-          side = 0
-        } else {
-          sdy += ddy
-          my += stepY
-          side = 1
-        }
-        const ch = cell(mx, my)
-        const dcur = side === 0 ? sdx - ddx : sdy - ddy
-        const lit = fogLevel(dcur) > 0
-        // only map what the torch actually reaches
-        if (lit && mx >= 0 && my >= 0 && mx < MW && my < MH && !seen[my][mx]) {
-          seen[my][mx] = true
-          mapDirty = true
-        }
-        if (solid(ch)) {
-          hit = ch
-          break
-        }
-        if (!lit) {
-          n = MAX_DEPTH
-          break
-        }
-      }
-      let dist = side === 0 ? sdx - ddx : sdy - ddy
-      if (n >= MAX_DEPTH) dist = 1e9
-      if (dist < 0.05) dist = 0.05
-      zbuf[c] = dist
-
-      let top = 0
-      let bot = 0
-      let color = -1
-      const level = fogLevel(dist)
-      if (level > 0) {
-        const h = VH / dist
-        top = Math.max(0, Math.round(HOR - h / 2))
-        bot = Math.min(VH, Math.round(HOR + h / 2))
-        let wx = side === 0 ? py + dist * rdy : px + dist * rdx
-        wx -= Math.floor(wx)
-        let base
-        if (hit === 'D') {
-          const plank = (wx * 4) % 1
-          base = wx < 0.06 || wx > 0.94 || plank < 0.08 ? WOOD_SEAM[side] : WOOD[side]
-          if (wx > 0.7 && wx < 0.8) base = side ? 0xb08a20 : 0xd4a82a
-        } else if (hit === 'G') {
-          base = (wx * 6) % 1 < 0.4 ? IRON_BAR[side] : IRON[side]
-        } else if (hit === 'C') {
-          // cracked: a little browner, with a jagged dark crack
-          base = Math.abs(wx - 0.32) < 0.03 || Math.abs(wx - 0.64) < 0.025 || wx < 0.05 || wx > 0.95 ? STONE_SEAM[side] : CRACK[side]
-        } else {
-          base = wx < 0.05 || wx > 0.95 || Math.abs(wx - 0.5) < 0.025 ? STONE_SEAM[side] : STONE[side]
-        }
-        color = shade(base, level)
-      }
-      if (color !== runColor || top !== runTop || bot !== runBot) {
-        flush(sx)
-        runX = sx
-        runTop = top
-        runBot = bot
-        runColor = color
-      }
-    }
-    flush(Math.min(W, cols * colW))
-
-    drawSprites(dirX, dirY, plX, plY, cols)
-    canvasFailures = 0
-  } catch (e) {
-    canvasFailures++
-    if (canvasFailures === 1 || canvasFailures % 50 === 0) console.log('DEPTH CRAWL canvas error: ' + e)
-  }
-}
-
-function drawSprites(dirX, dirY, plX, plY, cols) {
-  const plane2 = plX * plX + plY * plY
-  const list = []
-  const k = monK()
-  const add = (obj, x, y, def) => {
-    const rx = x - cam.x
-    const ry = y - cam.y
-    const depth = rx * dirX + ry * dirY
-    if (depth < 0.25) return
-    const camX = (rx * plX + ry * plY) / (depth * plane2)
-    if (camX < -2 || camX > 2) return
-    list.push({ obj, def, depth, sx: ((camX + 1) / 2) * W })
-  }
-  for (let i = 0; i < items.length; i++) add(items[i], items[i].x + 0.5, items[i].y + 0.5, SPRITES[items[i].k])
-  for (let i = 0; i < mons.length; i++) {
-    const m = mons[i]
-    add(m, m.fx + (m.x - m.fx) * k + 0.5, m.fy + (m.y - m.fy) * k + 0.5, SPRITES[m.t])
-  }
-  list.sort((a, b) => b.depth - a.depth)
-
-  for (let i = 0; i < list.length; i++) {
-    const it = list[i]
-    const def = it.def
-    const unit = VH / it.depth
-    const size = unit * def.size
-    const floorY = HOR + unit / 2
-    const top = floorY - size - unit * def.lift
-    const left = it.sx - size / 2
-    const level = Math.max(fogLevel(it.depth), Math.round(def.glow * FOG_LEVELS * (fogC > 1 ? 0.5 : 1)))
-    if (level <= 0) continue
-    const o = it.obj
-    const flash = o.flash > 0
-    const wind = o.wind > 0
-    const c0 = Math.max(0, Math.floor(left / colW))
-    const c1 = Math.min(cols - 1, Math.floor((left + size) / colW))
-    let open = {}
-    for (let c = c0; c <= c1 + 1; c++) {
-      const cur = {}
-      if (c <= c1 && it.depth < zbuf[c]) {
-        const u = (c * colW + colW / 2 - left) / size
-        if (u >= 0 && u < 1) {
-          const parts = def.shape(u, o)
-          for (let p = 0; p < parts.length; p++) {
-            const y1 = Math.max(0, Math.round(top + parts[p][0] * size))
-            const y2 = Math.min(VH, Math.round(top + parts[p][1] * size))
-            if (y2 <= y1) continue
-            let col = parts[p][2]
-            if (flash) col = WHITE
-            else if (wind) col = mix(col, 0xff2020, 0.35)
-            col = shade(col, flash ? FOG_LEVELS : level)
-            cur[y1 + ':' + y2 + ':' + col] = { y1, y2, col }
-          }
-        }
-      }
-      for (const key in open) {
-        if (!cur[key]) {
-          const r = open[key]
-          cv.drawRect({ x1: r.x0, y1: r.y1, x2: c * colW - 1, y2: r.y2, color: r.col })
-          delete open[key]
-        }
-      }
-      for (const key in cur) if (!open[key]) open[key] = { x0: c * colW, y1: cur[key].y1, y2: cur[key].y2, col: cur[key].col }
-    }
-  }
-}
-
-// ---------- automap (its own small canvas, redrawn only when something new is seen) ----------
-const MAP_CELL = 4
-let mapX0 = 0
-let mapY0 = 0
-
-function cellColor(x, y) {
-  const c = map[y][x]
-  if (c === '#' || c === 'C') return 0x5a5146
-  if (c === 'D') return 0x8c5a2e
-  if (c === 'G') return 0x7a808a
-  const it = itemAt(x, y)
-  if (it) {
-    if (it.k === 'key') return GOLD
-    if (it.k === 'exit') return CYAN
-    if (it.k === 'chest') return 0xb08a40
-    if (it.k === 'lever') return 0x9a7ad0
-    if (it.k === 'spikes') return 0x6a6e76
-  }
-  return 0x2a251f
-}
-
-function drawAutomap() {
-  mapDirty = false
-  try {
-    mapCv.clear({ x: 0, y: 0, w: MW * MAP_CELL, h: MH * MAP_CELL })
-    for (let y = 0; y < MH; y++) {
-      let x0 = -1
-      let col = -1
-      for (let x = 0; x <= MW; x++) {
-        const c = x < MW && seen[y][x] ? cellColor(x, y) : -1
-        if (c !== col) {
-          if (col >= 0) mapCv.drawRect({ x1: x0 * MAP_CELL, y1: y * MAP_CELL, x2: x * MAP_CELL - 1, y2: y * MAP_CELL + MAP_CELL - 1, color: col })
-          x0 = x
-          col = c
-        }
-      }
-    }
-  } catch (e) {
-    console.log('DEPTH CRAWL automap error: ' + e)
-  }
-}
-
+// ---------- automap marker & light ----------
 function updateMarker() {
   const x = mapX0 + P.x * MAP_CELL
   const y = mapY0 + P.y * MAP_CELL
@@ -1454,23 +1691,25 @@ function updateMarker() {
   setMore(ui.pip, { x: x + DX[P.face] * 4 + 1, y: y + DY[P.face] * 4 + 1, w: 2, h: 2, radius: 0, color: WHITE })
 }
 
-// ---------- light ----------
 function updateLight() {
   if (!run) return
   const frac = run.torch / run.torchMax
   const nextFog = run.torch <= 0 ? 2.2 : 0.14 + 0.6 * (1 - frac) * (1 - frac)
   if (nextFog !== fogC) {
     fogC = nextFog
-    dirty = true // the fog distance changed even if the background bands did not
+    dirty = true
   }
   const bright = run.torch <= 0 ? 0.15 : 0.35 + 0.65 * frac
   const bucket = Math.round(bright * 8)
-  if (bucket === lightBucket) return
+  const bIdx = Math.floor((run.depth - 1) / 3) % BIOMES.length
+  if (bucket === lightBucket && bIdx === lightBiome) return
   lightBucket = bucket
+  lightBiome = bIdx
   dirty = true
   const k = bucket / 8
-  for (let i = 0; i < ui.ceil.length; i++) setColor(ui.ceil[i], scale(0x3a3128, Math.pow(1 - i / ui.ceil.length, 1.8) * k))
-  for (let i = 0; i < ui.floor.length; i++) setColor(ui.floor[i], scale(0x4a3e30, Math.pow((i + 1) / ui.floor.length, 1.8) * k))
+  const biome = getBiome(run.depth)
+  for (let i = 0; i < ui.ceil.length; i++) setColor(ui.ceil[i], scale(biome.ceil, Math.pow(1 - i / ui.ceil.length, 1.8) * k))
+  for (let i = 0; i < ui.floor.length; i++) setColor(ui.floor[i], scale(biome.floor, Math.pow((i + 1) / ui.floor.length, 1.8) * k))
 }
 
 // ---------- HUD ----------
@@ -1498,7 +1737,7 @@ function updateFoe() {
     return
   }
   setText(ui.foe, MONS[m.t].name + '  ' + Math.max(0, m.hp) + '/' + m.max + (m.wind ? '  !' : ''))
-  setColor(ui.foe, m.wind ? RED : WHITE)
+  setColor(ui.foe, m.wind ? RED : MONS[m.t].boss ? GOLD : MONS[m.t].drain ? PURPLE : WHITE)
   setVisible(ui.foe, true)
 }
 
@@ -1521,7 +1760,7 @@ function flashRed() {
   flashUntil = now() + 220
 }
 
-// ---------- the timing ring ----------
+// ---------- timing ring ----------
 function ringWindow() {
   return RING_WINDOW + run.luck * 0.03
 }
@@ -1536,7 +1775,7 @@ function placeRing(o, r, color, lw) {
   const cx = Math.round(W / 2)
   const cy = Math.round(VY + HOR)
   r = Math.max(2, Math.round(r))
-  setMore(o, { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r, radius: r, line_width: lw, color })
+  setMore(o, { x: cx - r, y: cy - r, w: 2 * r, h: 2 * r, radius: r, line_width: lw, color }, r + ':' + color + ':' + lw)
 }
 
 function startRing(mode, m) {
@@ -1572,7 +1811,7 @@ function resolveRing(tapped) {
       dmg *= 2
       floater('CRIT ' + dmg, GOLD)
       buzz('mid', 'combat')
-      m.wind = 0 // a critical hit interrupts a wind-up
+      m.wind = 0
     } else floater('-' + dmg, WHITE)
     m.hp -= dmg
     m.flash = 0.14
@@ -1610,7 +1849,31 @@ function kill(m) {
   const def = MONS[m.t]
   mons = mons.filter((o) => o !== m)
   run.kills++
+  meta.totalKills++
+  if (def.boss) meta.wardensSlain++
+  if (def.mimic) meta.mimicsSlain++
   if (run.vamp) run.hp = Math.min(run.maxHp, run.hp + 2 * run.vamp)
+  if (def.boss) {
+    const bonus = 20 + run.depth * 3
+    run.gold += bonus
+    say(def.name + ' slain! +' + bonus + 'g', GOLD, 2)
+    if (!itemAt(m.x, m.y)) items.push({ k: 'potion', x: m.x, y: m.y })
+    chestPending = true
+    mapDirty = true
+    saveMeta()
+    updateHud()
+    return
+  }
+  if (def.mimic) {
+    const loot = 18 + run.depth * 4
+    if (!itemAt(m.x, m.y)) items.push({ k: 'gold', x: m.x, y: m.y, n: loot })
+    else run.gold += loot
+    say('MIMIC slain!', GOLD, 1.6)
+    mapDirty = true
+    saveMeta()
+    updateHud()
+    return
+  }
   say(def.name + ' defeated', GREEN, 1.2)
   if (def.splits) {
     let n = 0
@@ -1632,7 +1895,6 @@ function kill(m) {
   updateHud()
 }
 
-// path distance from the player over tiles monsters can walk on
 function distMap() {
   const d = []
   for (let y = 0; y < MH; y++) d.push(new Array(MW).fill(-1))
@@ -1647,7 +1909,7 @@ function distMap() {
       if (d[ny] === undefined || d[ny][nx] === undefined || d[ny][nx] >= 0) continue
       if (solid(cell(nx, ny))) continue
       const it = itemAt(nx, ny)
-      if (solidItem(it)) continue // chests and levers are solid; spikes are not (monsters walk over them)
+      if (solidItem(it)) continue
       d[ny][nx] = d[y][x] + 1
       q.push(nx, ny)
     }
@@ -1667,10 +1929,9 @@ function canSee(m) {
     const y = Math.floor(P.y + 0.5 + (ry * i) / n)
     if (solid(cell(x, y))) return false
   }
-  return fogLevel(fwd) > 1
+  return fogLevel(fwd, fogC) > 1
 }
 
-// everything that happens after the player used a turn
 function takeTurn() {
   run.turn++
   for (let i = 0; i < mons.length; i++) {
@@ -1687,13 +1948,11 @@ function takeTurn() {
   for (let pass = 0; pass < passes; pass++) {
     for (let i = 0; i < mons.length; i++) monsterAct(mons[i], d, pass)
   }
-  // spikes rise every other turn
   const sp = itemAt(P.x, P.y)
   if (sp && sp.k === 'spikes' && spikesUp() && !run.dead) {
     say('Spikes!', RED, 1)
     hurt(2 + Math.floor(run.depth / 3))
   }
-  // heartbeat: something close that you cannot see
   let near = false
   for (let i = 0; i < mons.length; i++) {
     const m = mons[i]
@@ -1716,19 +1975,27 @@ function monsterAct(m, d, pass) {
   const def = MONS[m.t]
   const md = d[m.y][m.x]
   if (!m.awake) {
-    if (md >= 0 && md <= AWAKE_RANGE) m.awake = true
-    else return
+    if (md >= 0 && md <= AWAKE_RANGE) {
+      m.awake = true
+      if (def.boss) say(def.name + ' awakens!', RED, 1.8)
+    } else return
   }
   const adjacent = Math.abs(m.x - P.x) + Math.abs(m.y - P.y) === 1
   if (adjacent) {
     if (def.heavy) {
       if (m.wind) {
-        if (pending.indexOf(m) < 0) pending.push(m)
+        if (pass === 0 && pending.indexOf(m) < 0) pending.push(m)
       } else {
         m.wind = 1
         say(def.name + ' raises its weapon!', RED, 1.2)
       }
     } else if (!run.dead) {
+      if (def.drain) {
+        const before = run.torch
+        run.torch = Math.max(0, run.torch - def.drain)
+        if (before > 0) say('Wisp drains your torch!', PURPLE, 1.4)
+        updateLight()
+      }
       hurt(def.dmg + Math.floor((run.depth - 1) / 3))
     }
     return
@@ -1768,7 +2035,7 @@ function nextStep() {
     die()
     return
   }
-  updateFoe() // before a parry: a monster killed this turn must not stay in the readout
+  updateFoe()
   if (pending.length) {
     startRing('parry', pending.shift())
     return
@@ -1802,6 +2069,12 @@ function act(action) {
     const d = action === 'left' ? -1 : 1
     P.face = (P.face + d + 4) % 4
     startAnim({ kind: 'turn', dur: TURN_TIME, a0: fromA, a1: fromA + d * (Math.PI / 2) })
+    return
+  }
+
+  if (action === 'turn180') {
+    P.face = (P.face + 2) % 4
+    startAnim({ kind: 'turn', dur: 0.22, a0: fromA, a1: fromA + Math.PI })
     return
   }
 
@@ -1846,7 +2119,7 @@ function act(action) {
       if (run.key) {
         map[ny][nx] = '.'
         mapDirty = true
-        run.key = false // the key stays in the lock
+        run.key = false
         say('The door creaks open', GOLD)
         buzz('mid')
         return turnPassed()
@@ -1873,9 +2146,25 @@ function act(action) {
     } else if (it && it.k === 'chest') {
       items = items.filter((o) => o !== it)
       mapDirty = true
+      if (it.mimic) {
+        const mm = makeMon('mimic', it.x, it.y, run.depth)
+        mm.awake = true
+        mm.flash = 0.16
+        mons.push(mm)
+        dirty = true
+        buzz('strong', 'combat')
+        say("IT'S A MIMIC!", RED, 1.8)
+        return turnPassed()
+      }
       buzz('mid')
-      chestPending = true // opening it costs a turn; the boon screen opens when that turn ends
+      chestPending = true
       return turnPassed()
+    } else if (it && it.k === 'shrine') {
+      showShrine(it)
+      return
+    } else if (it && it.k === 'merchant') {
+      showMerchant(it)
+      return
     }
   }
   if (solid(target) || solidItem(it)) {
@@ -1955,12 +2244,191 @@ function updateAnim(dt) {
     mons[i].fx = mons[i].x
     mons[i].fy = mons[i].y
   }
+  dirty = true
   updateMarker()
   if (a.arrive && !run.dead) {
     arrive()
     if (screen !== 'play') return
   }
   nextStep()
+}
+
+// ---------- shrines & wandering merchant ----------
+function consumeItem(it) {
+  items = items.filter((o) => o !== it)
+  mapDirty = true
+  dirty = true
+}
+
+function showShrine(it) {
+  const kind = it.kind || 'blood'
+  let title = 'BLOOD ALTAR'
+  let color = RED
+  let sub = 'Carved runes pulse with crimson light.'
+  let offerLabel = 'OFFER 6 HP'
+  let offerDesc = 'Gain +2 attack damage'
+  let canOffer = run.hp > 6
+  let doOffer = () => {
+    if (run.hp <= 6) {
+      say('Not enough HP', RED, 1.2)
+      resume()
+      return
+    }
+    run.hp -= 6
+    run.atk += 2
+    consumeItem(it)
+    buzz('mid')
+    setScreen('play')
+    updateHud()
+    say('Blood pact: +2 Attack!', RED, 1.8)
+    saveRun()
+  }
+
+  if (kind === 'flame') {
+    title = 'FLAME SHRINE'
+    color = ORANGE
+    sub = 'An eternal brazier warms the stone.'
+    offerLabel = 'OFFER 20 GOLD'
+    offerDesc = '+50 max torch & full refill'
+    canOffer = run.gold >= 20
+    doOffer = () => {
+      if (run.gold < 20) {
+        say('Need 20 gold', DIM, 1.2)
+        resume()
+        return
+      }
+      run.gold -= 20
+      run.torchMax += 50
+      run.torch = run.torchMax
+      consumeItem(it)
+      buzz('mid')
+      setScreen('play')
+      updateLight()
+      updateHud()
+      say('Torch blessed: +50 max fuel!', ORANGE, 1.8)
+      saveRun()
+    }
+  } else if (kind === 'fortune') {
+    title = 'FORTUNE SHRINE'
+    color = PURPLE
+    sub = 'Gold glints inside a mystic bowl.'
+    offerLabel = 'OFFER 15 GOLD'
+    offerDesc = 'Choose a random boon'
+    canOffer = run.gold >= 15
+    doOffer = () => {
+      if (run.gold < 15) {
+        say('Need 15 gold', DIM, 1.2)
+        resume()
+        return
+      }
+      run.gold -= 15
+      consumeItem(it)
+      buzz('mid')
+      updateHud()
+      showBoons(true)
+    }
+  }
+
+  showOverlay('shrine', {
+    title,
+    titleY: 36,
+    color,
+    panel: [30, 14, W - 60, 390],
+    sub: sub + '\nHP ' + run.hp + '/' + run.maxHp + '  ·  ' + run.gold + ' gold',
+    subColor: DIM,
+    subBox: [44, 88, W - 88, 54],
+    buttons: [
+      { label: offerLabel, desc: canOffer ? offerDesc : 'Cannot afford right now', hi: canOffer, fn: doOffer },
+      { label: 'LEAVE', fn: resume }
+    ],
+    btnY: 168,
+    btnH: 64,
+    gap: 78,
+    btnW: 260,
+    foot: 'Tap outside to leave',
+    footY: 368,
+    back: resume,
+    outsideFn: resume
+  })
+}
+
+function showMerchant(it) {
+  const potCost = 12 + run.depth * 2
+  const oilCost = 10 + run.depth * 2
+  const upgCost = 24 + run.depth * 4
+
+  const buyPot = () => {
+    if (!it.pot || run.gold < potCost) return
+    run.gold -= potCost
+    run.potions++
+    it.pot = false
+    buzz('light')
+    updateHud()
+    saveRun()
+    showMerchant(it)
+  }
+  const buyOil = () => {
+    if (!it.oil || run.gold < oilCost) return
+    run.gold -= oilCost
+    run.torch = Math.min(run.torchMax, run.torch + 60)
+    it.oil = false
+    buzz('light')
+    updateLight()
+    updateHud()
+    saveRun()
+    showMerchant(it)
+  }
+  const buyUpg = () => {
+    if (!it.upg || run.gold < upgCost) return
+    run.gold -= upgCost
+    run.atk++
+    it.upg = false
+    buzz('mid')
+    updateHud()
+    saveRun()
+    showMerchant(it)
+  }
+
+  const btns = [
+    {
+      label: it.pot ? 'POTION  (' + potCost + 'g)' : 'POTION  [SOLD]',
+      desc: it.pot ? '+1 healing potion' : 'Out of stock',
+      hi: it.pot && run.gold >= potCost,
+      fn: buyPot
+    },
+    {
+      label: it.oil ? 'OIL FLASK  (' + oilCost + 'g)' : 'OIL FLASK  [SOLD]',
+      desc: it.oil ? 'Refill +60 torch fuel' : 'Out of stock',
+      hi: it.oil && run.gold >= oilCost,
+      fn: buyOil
+    },
+    {
+      label: it.upg ? 'WHETSTONE  (' + upgCost + 'g)' : 'WHETSTONE  [SOLD]',
+      desc: it.upg ? 'Permanent +1 attack' : 'Out of stock',
+      hi: it.upg && run.gold >= upgCost,
+      fn: buyUpg
+    },
+    { label: 'LEAVE', fn: resume, h: 42 }
+  ]
+
+  showOverlay('merchant', {
+    title: 'MERCHANT',
+    titleY: 28,
+    color: GREEN,
+    panel: [30, 8, W - 60, 420],
+    sub: 'You have ' + run.gold + ' gold  ·  ATK ' + run.atk + '  ·  POT x' + run.potions,
+    subColor: GOLD,
+    subBox: [44, 72, W - 88, 28],
+    buttons: btns,
+    btnY: 108,
+    btnH: 58,
+    gap: 66,
+    btnW: 266,
+    foot: 'Tap outside to leave',
+    footY: 398,
+    back: resume,
+    outsideFn: resume
+  })
 }
 
 // ---------- between floors ----------
@@ -1987,7 +2455,6 @@ function showBoons(fromChest) {
   showBoonOverlay()
 }
 
-// each reroll on the same screen costs twice as much, so gold cannot be spent forever
 function rerollCost() {
   return Math.min(80, 10 * Math.pow(2, run.rerolls || 0))
 }
@@ -2040,7 +2507,7 @@ function die() {
   chestPending = false
   recordBest()
   saveMeta()
-  saveRun() // clears the saved run
+  saveRun()
   buzz('strong', 'combat')
   const wasDaily = run.daily
   showOverlay('dead', {
@@ -2058,11 +2525,7 @@ function die() {
   })
 }
 
-// ---------- overlays (menu, how to play, boons, death, pause) ----------
-// o: title, color, titleY, sub, subColor, subBox, buttons[{label, desc, value, on, dim, hi, fn}], btnY, btnH, gap, btnW,
-//    foot, footFn, footY, panel ([x,y,w,h]: draw a framed panel over the frozen dungeon instead of a black screen),
-//    deco (torches beside the title), back (swipe right), outsideFn (tap outside the panel)
-// A button with a `value` is a settings row: label on the left, a value pill on the right.
+// ---------- overlays ----------
 function showOverlay(name, o) {
   screen = name
   phase = 'idle'
@@ -2085,7 +2548,6 @@ function showOverlay(name, o) {
   setText(ov.title, o.title)
   setColor(ov.title, o.color || GOLD)
   setVisible(ov.title, true)
-  // decoration: a wall torch on each side of the title and a carved line under it
   ui.decoOn = !!o.deco
   ov.deco.forEach((x) => setVisible(x, !!o.deco))
   if (o.deco) {
@@ -2118,9 +2580,9 @@ function showOverlay(name, o) {
     ;[b.pillEdge, b.pill, b.pillText].forEach((x) => setVisible(x, row))
     if (row) {
       const pw = 96
-      const ph = h - 12
+      const ph = h - 10
       const px = x + bw - pw - 7
-      const py = y + 6
+      const py = y + 5
       setMore(b.rlabel, { x: x + 16, y, w: bw - pw - 28, h })
       setText(b.rlabel, d.label)
       setColor(b.rlabel, d.dim ? 0x5a5246 : WHITE)
@@ -2132,8 +2594,8 @@ function showOverlay(name, o) {
       setColor(b.pillText, lit ? GOLD : d.dim ? 0x5a5246 : DIM)
       setVisible(b.desc, false)
     } else if (d.desc) {
-      setMore(b.label, { x: x + 8, y: y + 6, w: bw - 16, h: 26 })
-      setMore(b.desc, { x: x + 8, y: y + 32, w: bw - 16, h: 24 })
+      setMore(b.label, { x: x + 8, y: y + 5, w: bw - 16, h: 26 })
+      setMore(b.desc, { x: x + 8, y: y + 30, w: bw - 16, h: 24 })
       setText(b.desc, d.desc)
       setVisible(b.desc, true)
     } else {
@@ -2151,7 +2613,6 @@ function showOverlay(name, o) {
   if (o.foot && o.footFn) overlayActions.push({ box: [W / 2 - 130, fy - 6, 260, 40], fn: o.footFn })
 }
 
-// a wall torch: iron sconce, orange flame, bright core (the core flickers in tick())
 function placeTorch(t, cx, y) {
   setMore(t.cup, { x: cx - 7, y: y + 18, w: 14, h: 6, radius: 2, color: 0x5e646c })
   setMore(t.stem, { x: cx - 2, y: y + 22, w: 4, h: 12, radius: 1, color: 0x5e646c })
@@ -2190,7 +2651,6 @@ function setScreen(name) {
     phase = 'idle'
     dirty = true
     updateMarker()
-    return
   }
 }
 
@@ -2202,25 +2662,55 @@ function showMenu() {
   if (hasSavedRun()) btns.push({ label: 'CONTINUE', fn: () => loadRun() || showMenu(), hi: true })
   btns.push({ label: 'NEW RUN', fn: () => confirmNewRun(false), hi: btns.length === 0 })
   btns.push({ label: 'DAILY DUNGEON', fn: () => confirmNewRun(true) })
+  btns.push({ label: 'RECORDS', fn: showRecords })
   btns.push({ label: 'HOW TO PLAY', fn: () => showHowto(0, showMenu) })
   btns.push({ label: 'SETTINGS', fn: () => showSettings(showMenu) })
-  const five = btns.length === 5
+  const six = btns.length === 6
   showOverlay('menu', {
     title: 'DEPTH CRAWL',
+    titleY: six ? 26 : 34,
     color: GOLD,
     deco: true,
     decoDX: 128,
     sub: 'Best: floor ' + meta.best + (dailyBest ? '   ·   Today: floor ' + dailyBest : ''),
     subColor: DIM,
-    subBox: [40, 92, W - 80, 26],
+    subBox: [40, six ? 76 : 86, W - 80, 24],
     buttons: btns,
-    btnY: five ? 126 : 136,
-    btnH: five ? 46 : 50,
-    gap: five ? 54 : 62
+    btnY: six ? 106 : 120,
+    btnH: six ? 44 : 48,
+    gap: six ? 50 : 56
   })
 }
 
-// a saved run is never thrown away without a second tap
+function showRecords() {
+  const today = dayKey()
+  const dailyBest = meta.daily.day === today ? meta.daily.best : 0
+  const lines = [
+    'Best Floor:  ' + meta.best + (dailyBest ? '   (Today: ' + dailyBest + ')' : ''),
+    'Best Gold:  ' + meta.bestGold,
+    'Total Runs:  ' + meta.runs,
+    'Monsters Slain:  ' + meta.totalKills,
+    'Wardens Slain:  ' + meta.wardensSlain,
+    'Mimics Slain:  ' + meta.mimicsSlain,
+    'Walking Torch Fuel:  +' + meta.totalStepsFuel
+  ].join('\n')
+  showOverlay('records', {
+    title: 'RECORDS',
+    titleY: 30,
+    color: GOLD,
+    deco: true,
+    decoDX: 108,
+    sub: lines,
+    subColor: WHITE,
+    subBox: [40, 88, W - 80, 260],
+    buttons: [{ label: 'BACK', fn: showMenu, hi: true, w: 180, h: 44, y: 366 }],
+    btnY: 366,
+    btnH: 44,
+    gap: 0,
+    back: showMenu
+  })
+}
+
 function confirmNewRun(daily) {
   if (!hasSavedRun()) {
     newRun(daily)
@@ -2277,7 +2767,6 @@ function resume() {
   setScreen('play')
 }
 
-// a gold sink: patching up between fights
 function mendCost() {
   return 10 + run.depth * 6
 }
@@ -2333,7 +2822,7 @@ function showReset(back) {
   showOverlay('reset', {
     title: 'RESET PROGRESS',
     color: RED,
-    sub: 'Best floor, best gold and settings\nwill be erased.\nYour saved run is deleted too.',
+    sub: 'Best floor, records and settings\nwill be erased.\nYour saved run is deleted too.',
     subBox: [40, 96, W - 80, 96],
     buttons: [
       { label: 'ERASE EVERYTHING', fn: resetProgress, hi: true },
@@ -2359,25 +2848,25 @@ function showSettings(back) {
   const fromPause = back === showPause
   showOverlay('settings', {
     title: 'SETTINGS',
-    titleY: 26,
+    titleY: 22,
     color: GOLD,
     deco: true,
     decoDX: 108,
     panel: fromPause ? [30, 6, W - 60, 424] : null,
-    subBox: [40, 66, W - 80, 10],
+    subBox: [40, 62, W - 80, 8],
     buttons: [
       { label: 'VIBRATION', value: onOff(v.on), on: v.on, fn: change(() => (v.on = !v.on), () => buzz('mid', 'test')) },
       { label: 'STRENGTH', value: POWER_NAMES[v.power], on: true, dim: off, fn: change(() => (v.power = (v.power + 1) % 3), () => buzz('mid', 'test')) },
       { label: 'COMBAT', value: onOff(v.combat), on: v.combat, dim: off, fn: change(() => (v.combat = !v.combat), () => v.combat && buzz('strong', 'combat')) },
       { label: 'HEARTBEAT', value: onOff(v.beat), on: v.beat, dim: off, fn: change(() => (v.beat = !v.beat), () => v.beat && heartbeat()) },
       { label: 'PICKUPS', value: onOff(v.events), on: v.events, dim: off, fn: change(() => (v.events = !v.events), () => v.events && buzz('mid', 'event')) },
-      { label: 'DETAIL', value: colW + ' px', on: true, fn: change(() => { meta.col = (meta.col + 1) % COL_WIDTHS.length; colW = COL_WIDTHS[meta.col] }) },
+      { label: 'DETAIL', value: colW + ' px', on: true, fn: change(() => { meta.col = (meta.col + 1) % COL_WIDTHS.length; colW = COL_WIDTHS[meta.col]; dirty = true }) },
       { label: 'RESET PROGRESS', fn: () => showReset(back) },
-      { label: 'BACK', fn: back, hi: true, w: 150, h: 38, y: 368 }
+      { label: 'BACK', fn: back, hi: true, w: 150, h: 36, y: 376 }
     ],
-    btnY: 74,
-    btnH: 38,
-    gap: 42,
+    btnY: 70,
+    btnH: 34,
+    gap: 37,
     btnW: 290,
     back,
     outsideFn: fromPause ? back : null
@@ -2387,7 +2876,7 @@ function showSettings(back) {
 // ---------- input ----------
 function onSwipe(dir) {
   const t = now()
-  if (lastGesture.dir === dir && t - lastGesture.t < 250) return // the same swipe from both sources
+  if (lastGesture.dir === dir && t - lastGesture.t < 250) return
   lastGesture = { t, dir }
   if (screen !== 'play') return
   if (phase === 'ring') {
@@ -2416,6 +2905,7 @@ function onTap(x, y) {
   }
   if (y >= VY + VH) {
     if (inBox(x, y, ui.potBox)) act('potion')
+    else if (inBox(x, y, ui.mapBox)) act('turn180')
     return
   }
   if (x < W * 0.3) act('left')
@@ -2428,7 +2918,6 @@ function handleTouch(kind, e) {
   try {
     if (!e || typeof e.x !== 'number' || typeof e.y !== 'number') return
     if (kind === 'down') {
-      // timing taps count the moment the finger lands
       if (screen === 'play' && phase === 'ring') {
         resolveRing(true)
         touch = null
@@ -2450,12 +2939,10 @@ function handleTouch(kind, e) {
   }
 }
 
-// System swipes: while playing every direction is a move, so swipe right must not close the app.
 function onGesture4(ev) {
   const dir = ev === GESTURE_RIGHT ? 'right' : ev === GESTURE_LEFT ? 'left' : ev === GESTURE_UP ? 'up' : ev === GESTURE_DOWN ? 'down' : ''
   if (!dir) return false
   if (screen !== 'play') {
-    // menus: swipe right goes back. Only the main menu and the death screen let it leave the app.
     if (screen === 'menu' || screen === 'dead') return false
     if (dir === 'right' && overlayBack) overlayBack()
     return true
@@ -2468,7 +2955,6 @@ function onGesture4(ev) {
 function buildScreen() {
   mkRect(0, 0, W, H, BG, 0)
 
-  // ceiling and floor bands behind the 3D view (recoloured with the torch)
   const bands = 9
   ui.ceil = []
   ui.floor = []
@@ -2486,11 +2972,9 @@ function buildScreen() {
 
   cv = createWidget(widget.CANVAS, { x: 0, y: VY, w: W, h: VH })
 
-  // red border flash when hurt
   ui.flash = [mkRect(0, VY, W, 6, RED, 0), mkRect(0, VY + VH - 6, W, 6, RED, 0), mkRect(0, VY, 6, VH, RED, 0), mkRect(W - 6, VY, 6, VH, RED, 0)]
   ui.flash.forEach((o) => setVisible(o, false))
 
-  // top: HP and torch bars with the pause button between them, then floor and gold
   const bw = 98
   ui.hpBox = [Math.round(W / 2 - bw - 22), 12, bw, 14]
   ui.torchBox = [Math.round(W / 2 + 22), 12, bw, 14]
@@ -2506,11 +2990,11 @@ function buildScreen() {
   ui.torchText = mkText(ui.torchBox[0], 9, bw, 20, 13, WHITE)
   ui.info = mkText(W / 2 - 140, 30, 280, 22, 15, DIM)
 
-  // bottom: potion, automap, key
   const mapW = MW * MAP_CELL
   const mapH = MH * MAP_CELL
   mapX0 = Math.round(W / 2 - mapW / 2)
   mapY0 = VY + VH + 8
+  ui.mapBox = [mapX0 - 6, mapY0 - 6, mapW + 12, mapH + 12]
   mkRect(mapX0 - 3, mapY0 - 3, mapW + 6, mapH + 6, 0x0c0a08, 4)
   mapCv = createWidget(widget.CANVAS, { x: mapX0, y: mapY0, w: mapW, h: mapH })
   ui.me = mkRect(0, 0, MAP_CELL, MAP_CELL, RED, 1)
@@ -2522,7 +3006,6 @@ function buildScreen() {
   ui.keyBtn = mkRect(mapX0 + mapW + 10, mapY0 + 4, 88, 44, PANEL, 12)
   ui.keyText = mkText(mapX0 + mapW + 10, mapY0 + 4, 88, 44, 14, DIM)
 
-  // view texts: foe readout, messages, damage numbers, first-floor hint
   ui.foe = mkText(40, VY + 6, W - 80, 24, 16, WHITE)
   setVisible(ui.foe, false)
   ui.msg = mkText(20, VY + 32, W - 40, 28, 18, WHITE)
@@ -2530,15 +3013,13 @@ function buildScreen() {
   ui.float = mkText(W / 2 - 100, VY + HOR - 90, 200, 34, 26, WHITE)
   setVisible(ui.float, false)
   ui.hint = mkText(40, VY + VH - 70, W - 80, 60, 15, WHITE, true)
-  setText(ui.hint, 'Swipe up to walk, left/right to turn.\nTap II at the top to pause.')
+  setText(ui.hint, 'Swipe up to walk, left/right to turn.\nTap minimap to spin 180° · II to pause.')
   setVisible(ui.hint, false)
 
-  // the timing rings
   ui.ringT = mkStroke(0, 0, 10, 10, GOLD, 5, 4)
   ui.ringM = mkStroke(0, 0, 10, 10, GOLD, 5, 4)
   hideRings()
 
-  // overlay: one shared set of widgets for every menu screen
   ui.footY = 412
   const mkTorch = () => ({ cup: mkRect(0, 0, 4, 4, 0x5e646c, 2), stem: mkRect(0, 0, 4, 4, 0x5e646c, 1), flame: mkRect(0, 0, 4, 4, ORANGE, 2), core: mkRect(0, 0, 4, 4, GOLD, 2) })
   ui.ov = {
@@ -2552,7 +3033,7 @@ function buildScreen() {
     gem: mkRect(0, 0, 8, 8, GOLD, 2),
     title: mkText(30, 40, W - 60, 40, 28, GOLD),
     sub: mkText(40, 84, W - 80, 30, 16, WHITE, true),
-    btns: [0, 1, 2, 3, 4, 5, 6, 7].map(() => ({
+    btns: [0, 1, 2, 3, 4, 5, 6, 7, 8].map(() => ({
       edge: mkRect(0, 0, 10, 10, EDGE, 14),
       fill: mkRect(0, 0, 10, 10, PANEL, 12),
       label: mkText(0, 0, 10, 10, 20, WHITE),
@@ -2568,13 +3049,20 @@ function buildScreen() {
   t.deco = [t.torchL.cup, t.torchL.stem, t.torchL.flame, t.torchL.core, t.torchR.cup, t.torchR.stem, t.torchR.flame, t.torchR.core, t.rule, t.gem]
   hideOverlay()
 
-  // touch layer: an empty full-screen text widget on top of everything
   ui.touch = createWidget(widget.TEXT, { x: 0, y: 0, w: W, h: H, text: '', text_size: 10, color: BG })
   ui.touch.addEventListener(event.CLICK_DOWN, (e) => handleTouch('down', e))
   ui.touch.addEventListener(event.CLICK_UP, (e) => handleTouch('up', e))
 }
 
 // ---------- loop ----------
+function scheduleTick() {
+  if (!running) return
+  timer = setTimeout(() => {
+    tick()
+    scheduleTick()
+  }, TICK_MS)
+}
+
 function tick() {
   try {
     const t = now()
@@ -2591,11 +3079,15 @@ function tick() {
       }
       if (dirty && screen === 'play') {
         dirty = false
-        render()
+        if (render({ cv, W, VH, HOR, cam, map, seen, items, mons, fogC, colW, anim, depth: run.depth, spikesUp: spikesUp() })) {
+          mapDirty = true
+        }
       }
-      if (mapDirty) drawAutomap()
+      if (mapDirty) {
+        mapDirty = false
+        drawAutomap(mapCv, map, seen, items)
+      }
     }
-    // steps walked while paused still refuel the torch (the HUD updates behind the panel)
     if ((screen === 'play' || screen === 'pause') && run && !run.dead && t - lastStepPoll > 20000) pollSteps()
     if (ui.decoOn && t - lastFlicker > 140) {
       lastFlicker = t
@@ -2657,9 +3149,10 @@ Page({
         console.log('DEPTH CRAWL could not listen for swipes: ' + e)
       }
 
-      step = 'setInterval'
+      step = 'schedule'
       lastTick = now()
-      timer = setInterval(tick, TICK_MS)
+      running = true
+      scheduleTick()
       step = 'running'
     } catch (e) {
       showError('build', e)
@@ -2667,7 +3160,8 @@ Page({
   },
 
   onDestroy() {
-    if (timer !== null) clearInterval(timer)
+    running = false
+    if (timer !== null) clearTimeout(timer)
     try {
       offGesture()
     } catch (e) {
