@@ -39,9 +39,9 @@ function monK(anim) {
 }
 
 export function render(ctx) {
-  const { cv, W, VH, HOR, cam, map, seen, fogC, colW, anim, depth } = ctx
-  // fast chunky columns while moving, one crisp 2 px frame once the view settles
-  const stepW = anim ? colW : Math.min(colW, 2)
+  const { cv, W, VH, HOR, cam, map, seen, fogC, colW, anim, depth, idleHQ } = ctx
+  // moving always uses the chosen detail width; IDLE HQ adds a crisp 2 px frame once the view settles
+  const stepW = anim ? colW : idleHQ ? Math.min(colW, 2) : colW
   const biome = getBiome(depth)
   let seenChanged = false
 

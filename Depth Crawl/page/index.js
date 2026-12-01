@@ -43,6 +43,7 @@ function defaultMeta() {
     lastSteps: -1,
     stepBank: 0,
     col: 0,
+    idleHQ: false,
     runs: 0,
     totalKills: 0,
     wardensSlain: 0,
@@ -354,7 +355,7 @@ function loadMeta() {
   if (typeof meta.lastSteps !== 'number' || !isFinite(meta.lastSteps)) meta.lastSteps = -1
   if (typeof meta.col !== 'number' || !isFinite(meta.col)) meta.col = 0
   meta.col = ((meta.col % COL_WIDTHS.length) + COL_WIDTHS.length) % COL_WIDTHS.length
-  delete meta.idleHQ // idle views are always crisp now
+  meta.idleHQ = !!meta.idleHQ
   meta.vib = Object.assign({}, VIB_DEFAULT, meta.vib && typeof meta.vib === 'object' ? meta.vib : {})
   colW = COL_WIDTHS[meta.col]
 }
@@ -1670,6 +1671,7 @@ function showSettings(back) {
       { label: 'HEARTBEAT', value: onOff(v.beat), on: v.beat, dim: off, fn: change(() => (v.beat = !v.beat), () => v.beat && heartbeat()) },
       { label: 'PICKUPS', value: onOff(v.events), on: v.events, dim: off, fn: change(() => (v.events = !v.events), () => v.events && buzz('mid', 'event')) },
       { label: 'DETAIL', value: colW + ' px', on: true, fn: change(() => { meta.col = (meta.col + 1) % COL_WIDTHS.length; colW = COL_WIDTHS[meta.col]; dirty = true }) },
+      { label: 'IDLE HQ', value: onOff(meta.idleHQ), on: meta.idleHQ, fn: change(() => { meta.idleHQ = !meta.idleHQ; dirty = true }) },
       { label: 'RESET PROGRESS', fn: () => showReset(back) },
       { label: 'BACK', fn: back, hi: true, w: 150, h: 36, y: 376 }
     ],
@@ -1888,7 +1890,7 @@ function tick() {
       }
       if (dirty && screen === 'play') {
         dirty = false
-        if (render({ cv, W, VH, HOR, cam, map, seen, items, mons, fogC, colW, anim, depth: run.depth, spikesUp: spikesUp() })) {
+        if (render({ cv, W, VH, HOR, cam, map, seen, items, mons, fogC, colW, anim, depth: run.depth, spikesUp: spikesUp(), idleHQ: meta.idleHQ })) {
           mapDirty = true
         }
       }
