@@ -35,7 +35,7 @@ The app does not run in the background and declares no background service or sys
 ## Technical
 - Zepp OS API 4.0 (compatible / target / minimum all 4.0)
 - appId 1138548, version 1.0.0 (code 1)
-- Screen target: square 390×450 only (Amazfit Bip 6 class); larger square and round screens are not supported yet
+- Screen target: square 390×450 (Bip 6 class and Amazfit Active 2 Square); larger square and round screens are not supported yet
 - Language: English (en-US)
 - No companion app, no settings app, no vibration or sound
 
