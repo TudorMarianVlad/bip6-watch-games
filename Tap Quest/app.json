@@ -1,7 +1,7 @@
 {
   "configVersion": "v3",
   "app": {
-    "appId": 21380,
+    "appId": 1138548,
     "appName": "Tap Quest",
     "appType": "app",
     "version": {
@@ -35,7 +35,7 @@
         "secondary-widget": {
           "widgets": [
             {
-              "path": "secondary-widget/index",
+              "path": "secondary-widget/widget-index",
               "icon": "icon.png",
               "preview": "widget-preview.png",
               "name": "Tap Quest",
@@ -47,10 +47,6 @@
         }
       },
       "platforms": [
-        {
-          "st": "r",
-          "dw": 480
-        },
         {
           "st": "s",
           "dw": 390
