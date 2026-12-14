@@ -51,6 +51,8 @@ export const ART = {
   "btn_feed_s":[104,48],
   "btn_release":[88,40],
   "btn_release_sure":[88,40],
+  "btn_lock":[88,40],
+  "btn_lock_on":[88,40],
   "tgl_on":[92,44],
   "tgl_off":[92,44],
   "btn_reset":[92,44],

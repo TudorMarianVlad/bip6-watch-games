@@ -513,6 +513,14 @@ function stepsToNextTrack() {
   if (stepsToday < 0) return -1
   return STEPS_PER_TRACK - (stepsToday % STEPS_PER_TRACK)
 }
+function stepsToNextBerry() {
+  if (stepsToday < 0) return -1
+  return STEPS_PER_BERRY - (stepsToday % STEPS_PER_BERRY)
+}
+function stepsToNextCharm() {
+  if (stepsToday < 0) return -1
+  return STEPS_PER_CHARM - (stepsToday % STEPS_PER_CHARM)
+}
 
 // minutes today with a pulse well above resting (from the watch's own minute log)
 let activeMinutes = -1
@@ -1226,7 +1234,7 @@ function buildDen() {
   mkArt(203, 8, 'pnl_chip')
   mkArt(211, 12, 'ico_charm')
   u.charms = mkTextS(243, 8, 80, 36, 20, 0x8fe6ff, align.LEFT, '')
-  u.walk = mkTextS(30, 46, W - 60, 22, 15, WHITE, align.CENTER_H, '')
+  u.walk = mkTextS(2, 46, W - 4, 20, 13, WHITE, align.CENTER_H, '')
   u.facing = mkTextS(CX - 70, 66, 140, 20, 14, 0x8fe6ff, align.CENTER_H, '')
   // the egg you carry, left of your lead: it fills up as you walk, tap it to check or hatch
   u.egg = mkArt(26, 104, 'ico_egg')
@@ -1269,8 +1277,18 @@ function updateDen() {
   const s = SPECIES[m.sp]
   setText(u.tracks, st.tracks + '/' + TRACK_CAP)
   setText(u.charms, String(st.charms))
-  const next = stepsToNextTrack()
-  setText(u.walk, stepsToday < 0 ? 'no step counter: free track every 2 hours' : st.tracks >= TRACK_CAP ? fmt(stepsToday) + ' steps today: tracks full!' : 'next track in ' + next + ' steps  (' + fmt(stepsToday) + ' today)')
+  if (stepsToday < 0) {
+    setText(u.walk, 'no step counter: free track every 2 hours')
+  } else {
+    const nextTrack = stepsToNextTrack()
+    const nextBerry = stepsToNextBerry()
+    const nextCharm = stepsToNextCharm()
+    const trackTxt = st.tracks >= TRACK_CAP ? 'tracks full' : 'track in ' + fmt(nextTrack)
+    const eggTxt = st.egg
+      ? (st.egg.steps >= EGG_HATCH_STEPS ? 'egg ready' : 'egg in ' + fmt(Math.max(0, EGG_HATCH_STEPS - st.egg.steps)))
+      : (st.eggDay !== dayKey(now()) ? 'egg in ' + fmt(Math.max(0, EGG_FIND_STEPS - stepsToday)) : '')
+    setText(u.walk, trackTxt + (eggTxt ? '  ·  ' + eggTxt : '') + '  ·  charm in ' + fmt(nextCharm) + '  ·  berry in ' + fmt(nextBerry))
+  }
   updateFacing()
   setSrc(u.img, 'mon/' + m.sp + '.png')
   setText(u.name, s.name + '  Lv ' + m.lv)
@@ -1287,7 +1305,8 @@ function updateDen() {
   setVisible(u.eggTxt, egg)
   if (egg) {
     setSrc(u.egg, artSrc(eggReady ? 'ico_egg_ready' : 'ico_egg'))
-    setText(u.eggTxt, eggReady ? 'TAP!' : Math.floor((st.egg.steps * 100) / EGG_HATCH_STEPS) + '%')
+    const left = Math.max(0, EGG_HATCH_STEPS - st.egg.steps)
+    setText(u.eggTxt, eggReady ? 'TAP!' : fmt(left))
     setTextColor(u.eggTxt, eggReady ? GOLD : LILAC)
   }
   let status = 'Walk to find more Wristlings'
@@ -1608,14 +1627,15 @@ function buildBoss() {
   const b = bossNow()
   const r = bossReward(b.lv)
   const left = 7 - ((new Date(now()).getDay() + 6) % 7)
+  const reset = 'Resets Monday (' + left + ' day' + (left === 1 ? '' : 's') + ')'
   mkArtC(8, 't_boss')
-  mkText(30, 50, W - 60, 20, 15, LILAC, align.CENTER_H, 'new boss in ' + left + ' day' + (left > 1 ? 's' : ''))
+  mkText(30, 50, W - 60, 20, 15, LILAC, align.CENTER_H, b.won ? reset : 'New boss in ' + left + ' day' + (left === 1 ? '' : 's'))
   mkArt(CX - 70, 72, 'plate140')
   mkImg(CX - 64, 76, 'mon/' + b.sp + '.png')
   mkTextS(30, 208, W - 60, 30, 24, WHITE, align.CENTER_H, SPECIES[b.sp].name + '  Lv ' + b.lv)
   const text = b.won
-    ? 'Beaten this week! A new boss comes on Monday.'
-    : 'It gains a level for every ' + fmt(BOSS_STEPS_PER_LV) + ' steps you walk this week. Win: ' + rewardText(r.charms, r.gold, r.egg) + '.'
+    ? 'Beaten this week!\n' + reset + '.'
+    : 'It gains a level for every ' + fmt(BOSS_STEPS_PER_LV) + ' steps you walk this week. Win: ' + rewardText(r.charms, r.gold, r.egg) + '.\n' + reset + '.'
   mkTextS(34, 238, W - 68, 74, fitSize(text, W - 68, 74, 17, 13), b.won ? GREEN : LILAC, align.CENTER_H, text)
   mkArtButton(45, 316, b.won ? 'btn_fight_off' : 'btn_fight', fightBoss)
   mkArtButton(95, 380, 'btn_back', () => home())
@@ -2113,8 +2133,9 @@ function buildSwapOverlay() {
     add(mkArt(32, y, 'pnl_row'))
     row.img = add(mkImg(40, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
     row.dot = add(mkRect(256, y + 44, 10, 10, WHITE, 5))
-    row.name = add(mkTextS(108, y + 6, 142, 30, 21, WHITE, align.LEFT, ''))
-    row.lv = add(mkText(254, y + 6, 100, 30, 18, LILAC, align.RIGHT, ''))
+    row.name = add(mkTextS(108, y + 6, 126, 30, 21, WHITE, align.LEFT, ''))
+    row.st = add(mkText(232, y + 8, 34, 24, 12, DIM, align.CENTER_H, ''))
+    row.lv = add(mkText(262, y + 6, 92, 30, 18, LILAC, align.RIGHT, ''))
     row.bar = mkBar(108, y + 44, 140, 10, GREEN)
     add(row.bar.bg)
     add(row.bar.fill)
@@ -2146,9 +2167,13 @@ function openSwap() {
     const m = monById(st.party[idx])
     const s = SPECIES[m.sp]
     const mx = maxHp(m)
+    const cond = idx === B.pIdx ? B.status.p : null
+    const stShort = { burn: 'BRN', freeze: 'FRZ', sleep: 'SLP' }
     setSrc(r.img, 'mon/' + m.sp + '_s.png')
     setRect(r.dot, { color: ELEMENTS[s.el].color })
     setText(r.name, s.name)
+    setText(r.st, cond ? stShort[cond.kind] : '')
+    setTextColor(r.st, cond ? STATUS[cond.kind].color : DIM)
     setText(r.lv, 'Lv ' + m.lv)
     setBar(r.bar, m.hp / mx, hpColor(m.hp / mx))
     setText(r.hp, Math.ceil(m.hp) + '/' + mx)
@@ -2423,34 +2448,59 @@ function enemyFainted() {
     buzz('mid', 'battle')
   })
   // a streak legend that faints flies off until tomorrow
+  let note = ''
   if (SPECIES[e.sp].legend === 'streak') {
     st.legendRest = dayKey(now())
-    say(SPECIES[e.sp].name + ' flew off... it will be back tomorrow.', null, 1000)
+    note = SPECIES[e.sp].name + ' flew off... back tomorrow.'
   }
+  const drops = []
   if (e.boss) {
     const r = bossReward(e.lv)
     st.bossWon = weekKey(now())
     st.charms += r.charms
     st.berries.gold += r.gold
     if (r.egg) giveEgg()
-    say('Boss reward: ' + rewardText(r.charms, r.gold, r.egg) + '!', null, 1400)
+    if (r.charms) drops.push('+' + r.charms + ' charm' + (r.charms > 1 ? 's' : ''))
+    if (r.gold) drops.push('+' + r.gold + ' gold')
+    if (r.egg) drops.push('+egg')
   }
   const xp = Math.round((8 + e.lv * 6) * (SPECIES[e.sp].rare || e.boss ? 1.5 : 1) * (e.boss ? 2 : 1))
   const p = activeMon()
   p.joy = clamp(p.joy + 3, 0, 100)
-  const msgs = gainXp(p, xp)
-  for (const m of partyMons()) if (m !== p && m.hp >= 1) msgs.push(...gainXp(m, Math.floor(xp / 2)).filter((x) => x.indexOf(' XP') < 0))
-  for (const msg of msgs) say(msg, null, 750)
+  const xpLines = []
+  const addXpLine = (m, amount) => {
+    const beforeLv = m.lv
+    const msgs = gainXp(m, amount)
+    const name = SPECIES[m.sp].name
+    const lvUp = m.lv > beforeLv ? '  Lv ' + beforeLv + '->' + m.lv : ''
+    const learned = msgs.filter((x) => x.indexOf(' learned ') >= 0).map((x) => x.split(' learned ')[1].replace('!', ''))
+    let line = name + '  +' + amount + ' XP' + lvUp
+    if (learned.length) line += '  (' + learned.join(', ') + ')'
+    xpLines.push(line)
+  }
+  addXpLine(p, xp)
+  for (const m of partyMons()) {
+    if (m === p || m.hp < 1) continue
+    addXpLine(m, Math.floor(xp / 2))
+  }
   if (Math.random() < BERRY_DROP) {
     const b = Math.random() < 0.15 ? 'gold' : pick(['red', 'blue', 'green'])
     st.berries[b]++
-    say('Found a ' + BERRIES.find((x) => x.id === b).name + '!', null, 750)
+    drops.push('+' + BERRIES.find((x) => x.id === b).name)
   }
   if (Math.random() < CHARM_DROP) {
     st.charms++
-    say('Found a charm!', null, 750)
+    drops.push('+1 charm')
   }
-  say('', () => home(), 0)
+  const summary = {
+    title: e.boss ? 'BOSS BEATEN!' : 'VICTORY!',
+    enemy: (e.boss ? 'Boss ' : 'Wild ') + SPECIES[e.sp].name + '  Lv ' + e.lv,
+    img: 'mon/' + e.sp + '.png',
+    xpLines,
+    drops,
+    note
+  }
+  say('', () => goto('win', summary), 0)
 }
 
 // the next party member slides in
@@ -2735,6 +2785,44 @@ function buildNotice(n) {
   mkArtButton(95, 360, 'btn_ok', () => home())
 }
 
+// ---------- post-battle win summary ----------
+function buildWin(n) {
+  mkTextS(20, 8, W - 40, 36, 30, GOLD, align.CENTER_H, n.title)
+  mkTextS(20, 44, W - 40, 24, 16, LILAC, align.CENTER_H, n.enemy)
+  if (n.img) {
+    mkArt(CX - 70, 70, 'plate140')
+    mkImg(CX - 64, 74, n.img)
+  }
+  let y = 214
+  mkText(24, y, W - 48, 22, 15, GOLD, align.LEFT, 'XP GAINED')
+  y += 24
+  for (const line of (n.xpLines || []).slice(0, 4)) {
+    const learned = line.indexOf('  (') >= 0
+    const main = learned ? line.slice(0, line.indexOf('  (')) : line
+    mkTextS(24, y, W - 48, 20, 14, WHITE, align.LEFT, main)
+    y += 20
+    if (learned && y < 340) {
+      mkTextS(34, y, W - 58, 18, 12, 0x8fe6ff, align.LEFT, 'learned ' + line.slice(line.indexOf('  (') + 3, -1))
+      y += 18
+    }
+  }
+  y += 6
+  mkText(24, y, W - 48, 22, 15, GOLD, align.LEFT, 'DROPS')
+  y += 24
+  if (n.drops && n.drops.length) {
+    for (const d of n.drops) {
+      mkTextS(24, y, W - 48, 20, 14, WHITE, align.LEFT, d)
+      y += 20
+    }
+  } else {
+    mkText(24, y, W - 48, 20, 14, DIM, align.LEFT, 'No drops this time')
+    y += 20
+  }
+  if (n.note) mkTextS(24, 390, W - 48, 22, 13, GOLD, align.CENTER_H, n.note)
+  mkText(24, 420, W - 48, 24, 15, LILAC, align.CENTER_H, 'Tap to continue')
+  addTap(0, 0, W, H, () => home())
+}
+
 // ---------- team ----------
 function teamOrder() {
   const inParty = partyMons()
@@ -2755,16 +2843,18 @@ function buildTeam(page) {
     const s = SPECIES[m.sp]
     mkArt(28, y, 'pnl_row')
     mkImg(36, y + 4, 'mon/' + m.sp + '_s.png')
-    mkTextS(106, y + 6, 160, 30, 22, WHITE, align.LEFT, s.name)
-    mkText(260, y + 6, 92, 30, 18, LILAC, align.RIGHT, 'Lv ' + m.lv)
-    const bar = mkBar(106, y + 44, 150, 10, GREEN)
+    mkTextS(106, y + 6, 150, 30, 22, WHITE, align.LEFT, s.name)
+    const slot = st.party.indexOf(m.id)
+    const role = slot === 0 ? 'LEAD' : slot > 0 ? 'PARTY' : ''
+    if (role) mkText(208, y + 8, 52, 26, 14, GOLD, align.RIGHT, role)
+    mkText(262, y + 6, 90, 30, 18, LILAC, align.RIGHT, 'Lv ' + m.lv)
+    const bar = mkBar(106, y + 44, 140, 10, GREEN)
     const mx = maxHp(m)
     setBar(bar, m.hp / mx, hpColor(m.hp / mx))
     // element dot, right beside the HP bar (same as the swap menu)
-    mkRect(264, y + 44, 10, 10, ELEMENTS[s.el].color, 5)
-    const slot = st.party.indexOf(m.id)
-    if (slot >= 0) mkText(280, y + 36, 72, 26, 16, GOLD, align.RIGHT, slot === 0 ? 'LEAD' : 'PARTY')
-    else if (m.full < HUNGRY_BELOW) mkText(280, y + 36, 72, 26, 16, ORANGE, align.RIGHT, 'HUNGRY')
+    mkRect(252, y + 44, 10, 10, ELEMENTS[s.el].color, 5)
+    const hungry = m.full < HUNGRY_BELOW
+    mkText(268, y + 36, 84, 26, 15, hungry ? ORANGE : LILAC, align.RIGHT, Math.ceil(m.hp) + '/' + mx)
     addTap(28, y, W - 56, 72, () => goto('detail', { id: m.id, page }, 1))
   })
   if (pages > 1) {
@@ -2783,8 +2873,20 @@ function buildDetail(arg) {
   const el = ELEMENTS[s.el]
   mkArt(CX - 70, 8, 'plate140')
   mkImg(CX - 64, 12, 'mon/' + m.sp + '.png')
+  // safe-release lock (opposite of RELEASE): prevents accidental release
+  u.lockBtn = mkArtButton(26, 16, m.lock ? 'btn_lock_on' : 'btn_lock', () => {
+    m.lock = !m.lock
+    setArtButton(u.lockBtn, true, m.lock ? 'btn_lock_on' : 'btn_lock')
+    if (m.lock) {
+      u.relUntil = 0
+      setArtButton(u.relBtn, true, 'btn_release')
+    }
+    save()
+    toast(m.lock ? s.name + ' is locked' : s.name + ' is unlocked', m.lock ? GOLD : LILAC)
+  })
   // 2-tap RELEASE button, tucked left so the rounded corner doesn't clip it
   u.relBtn = mkArtButton(266, 16, 'btn_release', () => {
+    if (m.lock) return toast('Locked: tap LOCK to unlock', GOLD)
     if (st.mons.length <= 1) return toast('Keep at least one Wristling', GOLD)
     if (st.party.length <= 1 && st.party[0] === m.id) return toast('Put another in PARTY first', GOLD)
     const t = now()
@@ -2867,6 +2969,10 @@ function buildFeed(arg) {
     addTap(x, 234, 78, 92, () => feed(b))
     return mkTextS(x, 292, 78, 28, 20, WHITE, align.CENTER_H, '')
   })
+  // once the favourite is known, highlight its cell so feeding it is one tap
+  const favI = BERRIES.findIndex((b) => b.id === SPECIES[m.sp].berry)
+  const favX = 33 + Math.max(0, favI) * 82
+  u.favRing = mkRing(favX, 234, 78, 92, GOLD, 16, 3)
   u.hint = mkTextS(24, 330, W - 48, 30, 18, LILAC, align.CENTER_H, 'Tap a berry to feed')
   mkArtButton(95, 368, 'btn_back', () => {
     if (arg.back === 'detail') gotoBack('detail', { id: m.id, page: arg.page })
@@ -2879,9 +2985,13 @@ function updateFeed() {
   const u = screen.ui
   setBar(u.food, u.m.full / 100)
   setBar(u.joy, u.m.joy / 100)
+  const s = SPECIES[u.m.sp]
+  const known = !!st.favKnown[u.m.sp]
+  setVisible(u.favRing, known)
   BERRIES.forEach((b, i) => {
     setText(u.counts[i], 'x' + st.berries[b.id])
-    setTextColor(u.counts[i], st.berries[b.id] > 0 ? WHITE : DIM)
+    const fav = known && b.id === s.berry
+    setTextColor(u.counts[i], st.berries[b.id] > 0 ? (fav ? GOLD : WHITE) : DIM)
   })
 }
 
@@ -3522,6 +3632,7 @@ const SCREENS = {
   catch: buildCatch,
   evolve: buildEvolve,
   notice: buildNotice,
+  win: buildWin,
   team: buildTeam,
   detail: buildDetail,
   feed: buildFeed,

@@ -607,9 +607,13 @@ function art() {
   add('btn_bench', button(104, 48, C.blue, 'BENCH', team))
   add('btn_join', button(104, 48, C.blue, 'JOIN', team))
   add('btn_feed_s', button(104, 48, C.orange, 'FEED', team))
-  // creature details: 2-tap release, same button style as TEAM/FEED/BACK
-  add('btn_release', button(88, 40, C.red, 'RELEASE'))
-  add('btn_release_sure', button(88, 40, C.gold, 'SURE?'))
+  // creature details: 2-tap release/lock, same button style and shared text size
+  const detail = { s: groupScale(['RELEASE', 'SURE?', 'LOCKED', 'LOCK'], 88, 40) }
+  add('btn_release', button(88, 40, C.red, 'RELEASE', detail))
+  add('btn_release_sure', button(88, 40, C.gold, 'SURE?', detail))
+  // safe-release lock (toggle): prevents accidental release
+  add('btn_lock', button(88, 40, C.off, 'LOCK', { ...detail, textColor: 0xd8d2f0 }))
+  add('btn_lock_on', button(88, 40, C.gold, 'LOCKED', detail))
   // settings switches
   add('tgl_on', button(92, 44, C.green, 'ON'))
   add('tgl_off', button(92, 44, C.off, 'OFF', { textColor: 0xb0a8d0 }))
