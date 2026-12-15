@@ -927,7 +927,7 @@ function widgetSummary() {
   return {
     t: now(),
     started: st.started && !!m,
-    lead: m ? { sp: m.sp, name: SPECIES[m.sp].name, lv: m.lv, el: SPECIES[m.sp].el, elName: ELEMENTS[SPECIES[m.sp].el].name, elColor: ELEMENTS[SPECIES[m.sp].el].color, hp: m.hp, max: maxHp(m), full: m.full, joy: m.joy } : null,
+    lead: m ? { sp: m.sp, name: SPECIES[m.sp].name, lv: m.lv, el: SPECIES[m.sp].el, el2: SPECIES[m.sp].el2 || null, elName: elName(SPECIES[m.sp]), elColor: ELEMENTS[SPECIES[m.sp].el].color, el2Color: SPECIES[m.sp].el2 ? ELEMENTS[SPECIES[m.sp].el2].color : 0, hp: m.hp, max: maxHp(m), full: m.full, joy: m.joy } : null,
     team: partyMons().length,
     // the other two team members, shown smaller left and right of the lead
     mates: partyMons().slice(1).map((p) => ({ sp: p.sp, lv: p.lv, hp: p.hp, max: maxHp(p) })),
@@ -1725,8 +1725,9 @@ function buildStarter() {
     const card = mkArt(x, 98, 'pnl_card')
     mkImg(x + 3, 104, 'mon/' + sp + '_b.png')
     mkTextS(x, 216, 118, 30, 22, WHITE, align.CENTER_H, SPECIES[sp].name)
-    const el = ELEMENTS[SPECIES[sp].el]
-    mkText(x, 246, 118, 26, 18, el.color, align.CENTER_H, el.name)
+    const s = SPECIES[sp]
+    drawElDots(x + 59 - (elementsOf(s).length > 1 ? 6 : 0), 242, s, 10)
+    mkText(x, 254, 118, 26, 18, ELEMENTS[s.el].color, align.CENTER_H, elName(s))
     addTap(x, 98, 118, 186, () => {
       u.sel = i
       u.cards.forEach((c, j) => setSrc(c, artSrc(j === i ? 'pnl_card_sel' : 'pnl_card')))
@@ -2165,10 +2166,16 @@ function buildBoss() {
   mkArt(CX - 70, 72, 'plate140')
   mkImg(CX - 64, 76, 'mon/' + b.sp + '.png')
   mkTextS(30, 208, W - 60, 30, 24, WHITE, align.CENTER_H, SPECIES[b.sp].name + '  Lv ' + b.lv)
+  const bs = SPECIES[b.sp]
+  const bName = elName(bs)
+  const bW = (elementsOf(bs).length > 1 ? 26 : 13) + bName.length * 8
+  const bX = CX - bW / 2
+  drawElDots(bX, 238, bs, 10)
+  mkText(bX + (elementsOf(bs).length > 1 ? 26 : 13), 234, bW - (elementsOf(bs).length > 1 ? 26 : 13), 20, 14, ELEMENTS[bs.el].color, align.LEFT, bName)
   const text = b.won
     ? 'Beaten this week!\n' + reset + '.'
     : 'It gains a level for every ' + fmt(BOSS_STEPS_PER_LV) + ' steps you walk this week. Win: ' + rewardText(r.charms, r.gold, r.egg) + '.\n' + reset + '.'
-  mkTextS(34, 238, W - 68, 74, fitSize(text, W - 68, 74, 17, 13), b.won ? GREEN : LILAC, align.CENTER_H, text)
+  mkTextS(34, 256, W - 68, 58, fitSize(text, W - 68, 58, 16, 12), b.won ? GREEN : LILAC, align.CENTER_H, text)
   mkArtButton(45, 316, b.won ? 'btn_fight_off' : 'btn_fight', fightBoss)
   mkArtButton(95, 380, 'btn_back', () => home())
 }
@@ -2309,6 +2316,22 @@ function hitMult(mvEl, me, foe) {
 // a creature's element(s) as text: FIRE, or WATER/ELEC for two
 function elName(s) {
   return s.el2 ? SHORT[s.el] + '/' + SHORT[s.el2] : ELEMENTS[s.el].name
+}
+function drawElDots(x, y, s, size) {
+  const d = size || 10
+  const gap = d <= 8 ? 2 : 3
+  const els = elementsOf(s)
+  const out = [mkRect(x, y, d, d, ELEMENTS[els[0]].color, d / 2)]
+  if (els[1]) out.push(mkRect(x + d + gap, y, d, d, ELEMENTS[els[1]].color, d / 2))
+  return out
+}
+function setElDots(dots, s) {
+  const els = elementsOf(s)
+  setRect(dots[0], { color: ELEMENTS[els[0]].color })
+  if (dots[1]) {
+    setRect(dots[1], { color: els[1] ? ELEMENTS[els[1]].color : INK })
+    setVisible(dots[1], !!els[1])
+  }
 }
 
 // ---------- status: burn, freeze, sleep ----------
@@ -2478,8 +2501,8 @@ function buildBattle() {
   setVisible(u.flash, false)
   // enemy panel
   mkArt(26, 32, 'pnl_info')
-  mkRect(40, 46, 10, 10, ELEMENTS[es.el].color, 5)
-  mkTextS(56, 36, 118, 30, 22, WHITE, align.LEFT, es.name)
+  drawElDots(40, 46, es, 10)
+  mkTextS(es.el2 ? 66 : 56, 36, es.el2 ? 82 : 92, 30, 22, WHITE, align.LEFT, es.name)
   mkText(150, 36, 62, 30, 18, LILAC, align.RIGHT, 'Lv ' + e.lv)
   u.eBar = mkBar(40, 70, 168, 12, GREEN)
   mkText(40, 86, 168, 20, 14, ELEMENTS[es.el].color, align.LEFT, elName(es))
@@ -2495,8 +2518,9 @@ function buildBattle() {
     return im
   })
   mkArt(172, 178, 'pnl_info')
-  u.pDot = mkRect(186, 190, 10, 10, WHITE, 5)
-  u.pName = mkTextS(202, 180, 108, 30, 22, WHITE, align.LEFT, '')
+  u.pDots = [mkRect(186, 190, 10, 10, WHITE, 5), mkRect(199, 190, 10, 10, WHITE, 5)]
+  setVisible(u.pDots[1], false)
+  u.pName = mkTextS(214, 180, 84, 30, 22, WHITE, align.LEFT, '')
   u.pLv = mkText(296, 180, 62, 30, 18, LILAC, align.RIGHT, '')
   u.pBar = mkBar(186, 216, 168, 12, GREEN)
   u.pHp = mkText(186, 230, 168, 22, 16, LILAC, align.RIGHT, '')
@@ -2546,7 +2570,8 @@ function refreshPlayer() {
   u.pImgs.forEach((im, i) => setVisible(im, i === B.showIdx))
   const m = shownMon()
   const s = SPECIES[m.sp]
-  setRect(u.pDot, { color: ELEMENTS[s.el].color })
+  setElDots(u.pDots, s)
+  setTextStyle(u.pName, { x: elementsOf(s).length > 1 ? 214 : 202, w: elementsOf(s).length > 1 ? 84 : 96 })
   setText(u.pName, s.name)
   setText(u.pLv, 'Lv ' + m.lv)
   const mvs = movesOf(m)
@@ -2587,7 +2612,8 @@ function buildStatsOverlay() {
   o.col = [30, 235].map((x) => ({
     who: add(mkText(x, 56, 125, 20, 14, DIM, align.CENTER_H, '')),
     name: add(mkTextS(x, 76, 125, 28, 20, WHITE, align.CENTER_H, '')),
-    el: add(mkText(x, 104, 125, 22, 15, WHITE, align.CENTER_H, '')),
+    dots: [add(mkRect(x + 10, 110, 8, 8, WHITE, 4)), add(mkRect(x + 21, 110, 8, 8, WHITE, 4))],
+    el: add(mkText(x + 32, 104, 93, 22, 14, WHITE, align.LEFT, '')),
     vals: STAT_ROWS.map((r, i) => add(mkTextS(x, 136 + i * 40, 125, 34, 24, WHITE, align.CENTER_H, ''))),
     mood: add(mkText(x, 298, 125, 24, 15, DIM, align.CENTER_H, ''))
   }))
@@ -2624,6 +2650,9 @@ function openStats() {
     const s = SPECIES[m.sp]
     setText(col.who, c === 0 ? 'YOURS' : 'WILD')
     setText(col.name, s.name)
+    setElDots(col.dots, s)
+    const two = !!s.el2
+    setPos(col.el, 30 + (c === 0 ? 0 : 205) + (two ? 32 : 21), 104, true)
     setText(col.el, elName(s) + '  Lv ' + m.lv)
     setTextColor(col.el, ELEMENTS[s.el].color)
     STAT_ROWS.forEach((r, i) => {
@@ -2664,13 +2693,13 @@ function buildSwapOverlay() {
     const row = { y }
     add(mkArt(32, y, 'pnl_row'))
     row.img = add(mkImg(40, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
-    row.dot = add(mkRect(256, y + 44, 10, 10, WHITE, 5))
+    row.dots = [add(mkRect(252, y + 44, 10, 10, WHITE, 5)), add(mkRect(265, y + 44, 10, 10, WHITE, 5))]
     row.name = add(mkTextS(108, y + 6, 142, 30, 21, WHITE, align.LEFT, ''))
     row.lv = add(mkText(254, y + 6, 100, 30, 18, LILAC, align.RIGHT, ''))
-    row.bar = mkBar(108, y + 44, 140, 10, GREEN)
+    row.bar = mkBar(108, y + 44, 136, 10, GREEN)
     add(row.bar.bg)
     add(row.bar.fill)
-    row.hp = add(mkText(272, y + 36, 82, 26, 15, LILAC, align.RIGHT, ''))
+    row.hp = add(mkText(280, y + 36, 74, 26, 15, LILAC, align.RIGHT, ''))
     o.rows.push(row)
   }
   add(mkText(40, 336, W - 80, 30, 16, DIM, align.CENTER_H, 'tap a Wristling  ·  outside to cancel'))
@@ -2699,7 +2728,7 @@ function openSwap() {
     const s = SPECIES[m.sp]
     const mx = maxHp(m)
     setSrc(r.img, 'mon/' + m.sp + '_s.png')
-    setRect(r.dot, { color: ELEMENTS[s.el].color })
+    setElDots(r.dots, s)
     setText(r.name, s.name)
     setText(r.lv, 'Lv ' + m.lv)
     setBar(r.bar, m.hp / mx, hpColor(m.hp / mx))
@@ -3320,32 +3349,38 @@ function buildWin(n) {
     mkArt(CX - 70, 70, 'plate140')
     mkImg(CX - 64, 74, n.img)
   }
+  const xpLines = (n.xpLines || []).slice(0, 4)
+  const drops = (n.drops && n.drops.length) ? n.drops : ['No drops this time']
+  let h = 26
+  for (const line of xpLines) {
+    h += 20
+    if (line.indexOf('  (') >= 0) h += 18
+  }
+  h += 10 + 26 + drops.length * 20
+  if (n.note) h += 10 + 20
   let y = 214
-  mkText(24, y, W - 48, 22, 15, GOLD, align.LEFT, 'XP GAINED')
-  y += 24
-  for (const line of (n.xpLines || []).slice(0, 4)) {
+  if (h < 140) y = 236
+  else if (h < 180) y = 224
+  mkText(24, y, W - 48, 22, 15, GOLD, align.CENTER_H, 'XP')
+  y += 26
+  for (const line of xpLines) {
     const learned = line.indexOf('  (') >= 0
     const main = learned ? line.slice(0, line.indexOf('  (')) : line
-    mkTextS(24, y, W - 48, 20, 14, WHITE, align.LEFT, main)
+    mkTextS(24, y, W - 48, 20, 14, WHITE, align.CENTER_H, main)
     y += 20
-    if (learned && y < 340) {
-      mkTextS(34, y, W - 58, 18, 12, 0x8fe6ff, align.LEFT, 'learned ' + line.slice(line.indexOf('  (') + 3, -1))
+    if (learned) {
+      mkTextS(24, y, W - 48, 18, 12, 0x8fe6ff, align.CENTER_H, 'learned ' + line.slice(line.indexOf('  (') + 3, -1))
       y += 18
     }
   }
-  y += 6
-  mkText(24, y, W - 48, 22, 15, GOLD, align.LEFT, 'DROPS')
-  y += 24
-  if (n.drops && n.drops.length) {
-    for (const d of n.drops) {
-      mkTextS(24, y, W - 48, 20, 14, WHITE, align.LEFT, d)
-      y += 20
-    }
-  } else {
-    mkText(24, y, W - 48, 20, 14, DIM, align.LEFT, 'No drops this time')
+  y += 10
+  mkText(24, y, W - 48, 22, 15, GOLD, align.CENTER_H, 'DROPS')
+  y += 26
+  for (const d of drops) {
+    mkTextS(24, y, W - 48, 20, 14, d === 'No drops this time' ? DIM : WHITE, align.CENTER_H, d)
     y += 20
   }
-  if (n.note) mkTextS(24, 390, W - 48, 22, 13, GOLD, align.CENTER_H, n.note)
+  if (n.note) mkTextS(24, y + 10, W - 48, 20, 13, GOLD, align.CENTER_H, n.note)
   mkText(24, 420, W - 48, 24, 15, LILAC, align.CENTER_H, 'Tap to continue')
   addTap(0, 0, W, H, () => home())
 }
@@ -3375,13 +3410,13 @@ function buildTeam(page) {
     const role = slot === 0 ? 'LEAD' : slot > 0 ? 'PARTY' : ''
     if (role) mkText(208, y + 8, 52, 26, 14, GOLD, align.RIGHT, role)
     mkText(262, y + 6, 90, 30, 18, LILAC, align.RIGHT, 'Lv ' + m.lv)
-    const bar = mkBar(106, y + 44, 140, 10, GREEN)
+    const bar = mkBar(106, y + 44, 132, 10, GREEN)
     const mx = maxHp(m)
     setBar(bar, m.hp / mx, hpColor(m.hp / mx))
-    // element dot, right beside the HP bar (same as the swap menu)
-    mkRect(252, y + 44, 10, 10, ELEMENTS[s.el].color, 5)
+    // element dots, right beside the HP bar (same as the swap menu)
+    drawElDots(244, y + 44, s, 10)
     const hungry = m.full < HUNGRY_BELOW
-    mkText(268, y + 36, 84, 26, 15, hungry ? ORANGE : LILAC, align.RIGHT, Math.ceil(m.hp) + '/' + mx)
+    mkText(270, y + 36, 82, 26, 15, hungry ? ORANGE : LILAC, align.RIGHT, Math.ceil(m.hp) + '/' + mx)
     addTap(28, y, W - 56, 72, () => goto('detail', { id: m.id, page }, 1))
   })
   if (pages > 1) {
@@ -3433,7 +3468,12 @@ function buildDetail(arg) {
   })
   mkTextS(30, 148, W - 60, 34, 28, WHITE, align.CENTER_H, s.name + '  Lv ' + m.lv)
   const fav = st.favKnown[m.sp] ? 'loves ' + BERRIES.find((b) => b.id === s.berry).name : 'favourite berry: ?'
-  mkText(30, 180, W - 60, 24, 17, el.color, align.CENTER_H, el.name + '   ' + fav)
+  const name = elName(s)
+  const info = name + '   ' + fav
+  const w = (elementsOf(s).length > 1 ? 26 : 13) + info.length * 8
+  const x = CX - w / 2
+  drawElDots(x, 186, s, 10)
+  mkText(x + (elementsOf(s).length > 1 ? 26 : 13), 180, w - (elementsOf(s).length > 1 ? 26 : 13), 24, 17, el.color, align.LEFT, info)
   const row = (y, label, frac, color, val) => {
     mkText(40, y - 5, 54, 20, 15, LILAC, align.LEFT, label)
     setBar(mkBar(96, y, 200, 10, color), frac, color)
@@ -3675,7 +3715,16 @@ function buildBookPage(id, page) {
   else mkImg(CX - 32, 58, 'mon/' + id + '_x.png')
   mkTextS(30, 162, W - 60, 30, 26, caught ? WHITE : seen ? LILAC : DIM, align.CENTER_H, seen ? s.name : '???')
   const status = caught ? 'CAUGHT' : seen ? 'MET, NOT CAUGHT YET' : 'NOT MET YET'
-  mkText(30, 190, W - 60, 20, 15, caught ? GREEN : seen ? GOLD : DIM, align.CENTER_H, status + (seen ? '   ' + elName(s) + '   ' + (s.legend ? 'LEGEND' : RARITY[rarityOf(id)].name) : ''))
+  if (seen) {
+    const name = elName(s)
+    const tail = '   ' + (s.legend ? 'LEGEND' : RARITY[rarityOf(id)].name)
+    const w = 24 + name.length * 8 + tail.length * 8
+    const x = CX - w / 2
+    drawElDots(x, 194, s, 10)
+    mkText(x + 22, 190, w - 22, 20, 15, caught ? GREEN : seen ? GOLD : DIM, align.LEFT, name + tail)
+  } else {
+    mkText(30, 190, W - 60, 20, 15, DIM, align.CENTER_H, status)
+  }
   mkText(30, 210, W - 60, 22, 15, GOLD, align.CENTER_H, 'WHERE TO FIND IT')
   mkText(BOOK_BOX.x, BOOK_BOX.y, BOOK_BOX.w, BOOK_BOX.h, pageTextSize(), WHITE, align.CENTER_H, findText(id))
   mkText(30, 390, W - 60, 22, 14, DIM, align.CENTER_H, 'tap anywhere to close')
