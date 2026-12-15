@@ -2665,9 +2665,8 @@ function buildSwapOverlay() {
     add(mkArt(32, y, 'pnl_row'))
     row.img = add(mkImg(40, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
     row.dot = add(mkRect(256, y + 44, 10, 10, WHITE, 5))
-    row.name = add(mkTextS(108, y + 6, 126, 30, 21, WHITE, align.LEFT, ''))
-    row.st = add(mkText(232, y + 8, 34, 24, 12, DIM, align.CENTER_H, ''))
-    row.lv = add(mkText(262, y + 6, 92, 30, 18, LILAC, align.RIGHT, ''))
+    row.name = add(mkTextS(108, y + 6, 142, 30, 21, WHITE, align.LEFT, ''))
+    row.lv = add(mkText(254, y + 6, 100, 30, 18, LILAC, align.RIGHT, ''))
     row.bar = mkBar(108, y + 44, 140, 10, GREEN)
     add(row.bar.bg)
     add(row.bar.fill)
@@ -2699,13 +2698,9 @@ function openSwap() {
     const m = monById(st.party[idx])
     const s = SPECIES[m.sp]
     const mx = maxHp(m)
-    const cond = B.status.pMon[m.id]
-    const stShort = { burn: 'BRN', freeze: 'FRZ', sleep: 'SLP' }
     setSrc(r.img, 'mon/' + m.sp + '_s.png')
     setRect(r.dot, { color: ELEMENTS[s.el].color })
     setText(r.name, s.name)
-    setText(r.st, cond ? stShort[cond.kind] : '')
-    setTextColor(r.st, cond ? STATUS[cond.kind].color : DIM)
     setText(r.lv, 'Lv ' + m.lv)
     setBar(r.bar, m.hp / mx, hpColor(m.hp / mx))
     setText(r.hp, Math.ceil(m.hp) + '/' + mx)
@@ -2980,34 +2975,59 @@ function enemyFainted() {
     buzz('mid', 'battle')
   })
   // a streak legend that faints flies off until tomorrow
+  let note = ''
   if (SPECIES[e.sp].legend === 'streak') {
     st.legendRest = dayKey(now())
-    say(SPECIES[e.sp].name + ' flew off... it will be back tomorrow.', null, 1000)
+    note = SPECIES[e.sp].name + ' flew off... back tomorrow.'
   }
+  const drops = []
   if (e.boss) {
     const r = bossReward(e.lv)
     st.bossWon = weekKey(now())
     st.charms += r.charms
     st.berries.gold += r.gold
     if (r.egg) giveEgg()
-    say('Boss reward: ' + rewardText(r.charms, r.gold, r.egg) + '!', null, 1400)
+    if (r.charms) drops.push('+' + r.charms + ' charm' + (r.charms > 1 ? 's' : ''))
+    if (r.gold) drops.push('+' + r.gold + ' gold')
+    if (r.egg) drops.push('+egg')
   }
   const xp = Math.round((8 + e.lv * 6) * (SPECIES[e.sp].rare || e.boss ? 1.5 : 1) * (e.boss ? 2 : 1))
   const p = activeMon()
   p.joy = clamp(p.joy + 3, 0, 100)
-  const msgs = gainXp(p, xp)
-  for (const m of partyMons()) if (m !== p && m.hp >= 1) msgs.push(...gainXp(m, Math.floor(xp / 2)).filter((x) => x.indexOf(' XP') < 0))
-  for (const msg of msgs) say(msg, null, 750)
+  const xpLines = []
+  const addXpLine = (m, amount) => {
+    const beforeLv = m.lv
+    const msgs = gainXp(m, amount)
+    const name = SPECIES[m.sp].name
+    const lvUp = m.lv > beforeLv ? '  Lv ' + beforeLv + '->' + m.lv : ''
+    const learned = msgs.filter((x) => x.indexOf(' learned ') >= 0).map((x) => x.split(' learned ')[1].replace('!', ''))
+    let line = name + '  +' + amount + ' XP' + lvUp
+    if (learned.length) line += '  (' + learned.join(', ') + ')'
+    xpLines.push(line)
+  }
+  addXpLine(p, xp)
+  for (const m of partyMons()) {
+    if (m === p || m.hp < 1) continue
+    addXpLine(m, Math.floor(xp / 2))
+  }
   if (Math.random() < BERRY_DROP) {
     const b = Math.random() < 0.15 ? 'gold' : pick(['red', 'blue', 'green'])
     st.berries[b]++
-    say('Found a ' + BERRIES.find((x) => x.id === b).name + '!', null, 750)
+    drops.push('+' + BERRIES.find((x) => x.id === b).name)
   }
   if (Math.random() < CHARM_DROP) {
     st.charms++
-    say('Found a charm!', null, 750)
+    drops.push('+1 charm')
   }
-  say('', () => home(), 0)
+  const summary = {
+    title: e.boss ? 'BOSS BEATEN!' : 'VICTORY!',
+    enemy: (e.boss ? 'Boss ' : 'Wild ') + SPECIES[e.sp].name + '  Lv ' + e.lv,
+    img: 'mon/' + e.sp + '.png',
+    xpLines,
+    drops,
+    note
+  }
+  say('', () => goto('win', summary), 0)
 }
 
 // the next party member slides in
@@ -3290,6 +3310,44 @@ function buildNotice(n) {
   mkTextS(20, 174, W - 40, 40, 28, GOLD, align.CENTER_H, n.title)
   mkTextS(28, 214, W - 56, 140, fitSize(n.text, W - 56, 140, 19, 13), WHITE, align.CENTER_H, n.text)
   mkArtButton(95, 360, 'btn_ok', () => home())
+}
+
+// ---------- post-battle win summary ----------
+function buildWin(n) {
+  mkTextS(20, 8, W - 40, 36, 30, GOLD, align.CENTER_H, n.title)
+  mkTextS(20, 44, W - 40, 24, 16, LILAC, align.CENTER_H, n.enemy)
+  if (n.img) {
+    mkArt(CX - 70, 70, 'plate140')
+    mkImg(CX - 64, 74, n.img)
+  }
+  let y = 214
+  mkText(24, y, W - 48, 22, 15, GOLD, align.LEFT, 'XP GAINED')
+  y += 24
+  for (const line of (n.xpLines || []).slice(0, 4)) {
+    const learned = line.indexOf('  (') >= 0
+    const main = learned ? line.slice(0, line.indexOf('  (')) : line
+    mkTextS(24, y, W - 48, 20, 14, WHITE, align.LEFT, main)
+    y += 20
+    if (learned && y < 340) {
+      mkTextS(34, y, W - 58, 18, 12, 0x8fe6ff, align.LEFT, 'learned ' + line.slice(line.indexOf('  (') + 3, -1))
+      y += 18
+    }
+  }
+  y += 6
+  mkText(24, y, W - 48, 22, 15, GOLD, align.LEFT, 'DROPS')
+  y += 24
+  if (n.drops && n.drops.length) {
+    for (const d of n.drops) {
+      mkTextS(24, y, W - 48, 20, 14, WHITE, align.LEFT, d)
+      y += 20
+    }
+  } else {
+    mkText(24, y, W - 48, 20, 14, DIM, align.LEFT, 'No drops this time')
+    y += 20
+  }
+  if (n.note) mkTextS(24, 390, W - 48, 22, 13, GOLD, align.CENTER_H, n.note)
+  mkText(24, 420, W - 48, 24, 15, LILAC, align.CENTER_H, 'Tap to continue')
+  addTap(0, 0, W, H, () => home())
 }
 
 // ---------- team ----------
@@ -4101,6 +4159,7 @@ const SCREENS = {
   catch: buildCatch,
   evolve: buildEvolve,
   notice: buildNotice,
+  win: buildWin,
   team: buildTeam,
   detail: buildDetail,
   feed: buildFeed,

@@ -2133,9 +2133,8 @@ function buildSwapOverlay() {
     add(mkArt(32, y, 'pnl_row'))
     row.img = add(mkImg(40, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
     row.dot = add(mkRect(256, y + 44, 10, 10, WHITE, 5))
-    row.name = add(mkTextS(108, y + 6, 126, 30, 21, WHITE, align.LEFT, ''))
-    row.st = add(mkText(232, y + 8, 34, 24, 12, DIM, align.CENTER_H, ''))
-    row.lv = add(mkText(262, y + 6, 92, 30, 18, LILAC, align.RIGHT, ''))
+    row.name = add(mkTextS(108, y + 6, 142, 30, 21, WHITE, align.LEFT, ''))
+    row.lv = add(mkText(254, y + 6, 100, 30, 18, LILAC, align.RIGHT, ''))
     row.bar = mkBar(108, y + 44, 140, 10, GREEN)
     add(row.bar.bg)
     add(row.bar.fill)
@@ -2167,13 +2166,9 @@ function openSwap() {
     const m = monById(st.party[idx])
     const s = SPECIES[m.sp]
     const mx = maxHp(m)
-    const cond = idx === B.pIdx ? B.status.p : null
-    const stShort = { burn: 'BRN', freeze: 'FRZ', sleep: 'SLP' }
     setSrc(r.img, 'mon/' + m.sp + '_s.png')
     setRect(r.dot, { color: ELEMENTS[s.el].color })
     setText(r.name, s.name)
-    setText(r.st, cond ? stShort[cond.kind] : '')
-    setTextColor(r.st, cond ? STATUS[cond.kind].color : DIM)
     setText(r.lv, 'Lv ' + m.lv)
     setBar(r.bar, m.hp / mx, hpColor(m.hp / mx))
     setText(r.hp, Math.ceil(m.hp) + '/' + mx)
