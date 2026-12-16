@@ -2677,6 +2677,72 @@ function closeStats() {
   o.open = false
 }
 
+// ---------- move details overlay (detail screen) ----------
+function moveDetailText(id) {
+  const mv = MOVES[id]
+  const el = mv.el ? ELEMENTS[mv.el].name : 'NORMAL'
+  if (mv.kind === 'heal') return el + '  HEAL ' + Math.round((mv.heal || 0.35) * 100) + '% HP'
+  if (mv.kind === 'guard') return el + '  BLOCK 60% DAMAGE'
+  if (mv.kind === 'status') return el + '  ' + STATUS[mv.status].label + '  ACC ' + (mv.acc || 100) + '%'
+  let t = el + '  POW ' + mv.pow + '  ACC ' + (mv.acc || 100) + '%'
+  if (mv.status) t += '  ' + Math.round((mv.chance || 0) * 100) + '% ' + STATUS[mv.status].label
+  return t
+}
+
+function buildMoveInfoOverlay() {
+  const u = screen.ui
+  const o = (u.moveInfo = { ws: [], open: false, rows: [] })
+  const add = (w) => {
+    o.ws.push(w)
+    return w
+  }
+  add(mkRect(0, 0, W, H, INK, 0))
+  add(mkArt(20, 20, 'pnl_big'))
+  add(mkTextS(30, 18, W - 60, 34, 28, GOLD, align.CENTER_H, 'MOVES'))
+  o.sub = add(mkTextS(30, 54, W - 60, 22, 14, LILAC, align.CENTER_H, ''))
+  for (let i = 0; i < 4; i++) {
+    const y = 92 + i * 68
+    const row = {}
+    row.dot = add(mkRect(38, y + 8, 10, 10, WHITE, 5))
+    row.name = add(mkTextS(56, y, 286, 30, 22, WHITE, align.LEFT, ''))
+    row.info = add(mkTextS(56, y + 30, 296, 24, 13, LILAC, align.LEFT, ''))
+    o.rows.push(row)
+  }
+  o.hint = add(mkText(40, 388, W - 80, 24, 14, DIM, align.CENTER_H, 'tap anywhere to close'))
+  o.ws.forEach((w) => setVisible(w, false))
+}
+
+function openMoveInfo(m) {
+  const o = screen.ui.moveInfo
+  if (!o || o.open) return
+  const ids = movesOf(m)
+  setText(o.sub, SPECIES[m.sp].name + '  Lv ' + m.lv)
+  for (let i = 0; i < o.rows.length; i++) {
+    const row = o.rows[i]
+    const id = ids[i]
+    if (!id) {
+      setVisible(row.dot, false)
+      setText(row.name, '')
+      setText(row.info, '')
+      continue
+    }
+    const mv = MOVES[id]
+    setRect(row.dot, { color: mv.el ? ELEMENTS[mv.el].color : DIM })
+    setVisible(row.dot, true)
+    setText(row.name, mv.name)
+    setText(row.info, moveDetailText(id))
+  }
+  o.ws.forEach((w) => setVisible(w, true))
+  o.open = true
+}
+
+function closeMoveInfo() {
+  const o = screen.ui.moveInfo
+  if (!o) return
+  o.ws.forEach((w) => setVisible(w, false))
+  o.open = false
+}
+
 // ---------- swap overlay: the two benched mates, in the same row style as TEAM ----------
 function buildSwapOverlay() {
   const u = screen.ui
@@ -3485,6 +3551,9 @@ function buildDetail(arg) {
   row(266, 'JOY', m.joy / 100, PINK, Math.round(m.joy) + '')
   mkText(24, 276, W - 48, 22, 16, WHITE, align.CENTER_H, 'ATK ' + st2.atk + '   DEF ' + st2.def + '   SPD ' + st2.spd + (s.evo ? '   evolves Lv ' + s.evoLv + (s.evoPai ? ' + ' + s.evoPai + ' PAI' : '') + (s.evoSteps ? ' + ' + fmt(s.evoSteps) + ' steps' : '') : ''))
   mkText(24, 296, W - 48, 22, 16, LILAC, align.CENTER_H, movesOf(m).map((id) => MOVES[id].name).join('  /  '))
+  mkText(24, 314, W - 48, 16, 13, DIM, align.CENTER_H, 'tap moves for details')
+  addTap(24, 290, W - 48, 40, () => openMoveInfo(m))
+  buildMoveInfoOverlay()
   const slot = st.party.indexOf(m.id)
   mkArtButton(34, 322, slot === 0 ? 'btn_leader' : 'btn_lead', () => {
     if (slot === 0) return
@@ -4297,6 +4366,11 @@ function fireTap(x, y) {
   // the battle stats overlay: any tap closes it
   if (screen.name === 'battle' && screen.ui.stats && screen.ui.stats.open) {
     closeStats()
+    return
+  }
+  // move details overlay (detail screen): any tap closes it
+  if (screen.ui.moveInfo && screen.ui.moveInfo.open) {
+    closeMoveInfo()
     return
   }
   // the swap menu: a row picks that Wristling, anywhere else cancels
