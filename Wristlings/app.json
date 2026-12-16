@@ -15,6 +15,7 @@
   "permissions": [
     "data:os.device.info",
     "device:os.local_storage",
+    "device:os.compass",
     "data:user.hd.step",
     "data:user.hd.heart_rate",
     "data:user.hd.sleep",

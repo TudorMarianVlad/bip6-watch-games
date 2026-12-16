@@ -99,6 +99,9 @@ function project(s) {
   const out = Object.assign({}, s)
   out.lead = heal(s.lead)
   out.lead.full = clamp(s.lead.full - s.fullPerHour * h, 0, 100)
+  // JOY drops only for the hours spent hungry, as in the game
+  const hungryH = Math.max(0, h - Math.max(0, s.lead.full - s.hungryBelow) / s.fullPerHour)
+  out.lead.joy = clamp(s.lead.joy - (s.joyPerHour || 0) * hungryH, 0, 100)
   out.mates = (s.mates || []).map(heal)
   // free tracks while away: closed-form so weeks away don't loop hundreds of times
   let tracks = s.tracks
@@ -127,7 +130,8 @@ function status(s) {
   if (s.dream) return ['A dream visitor is waiting!', PURPLE]
   if (s.evolve) return [s.evolve + ' is ready to evolve!', GOLD]
   if (s.eggReady) return ['Your egg is ready to hatch!', GOLD]
-  if (s.resting && m.hp < 1 && !(s.mates || []).some((p) => p.hp >= 1)) return ['Your team is resting...', RED]
+  const canFight = (p) => p.hp >= 1 && (!p.ko || p.hp >= p.max * s.reviveAt)
+  if (![m].concat(s.mates || []).some(canFight)) return ['Your team is resting...', RED]
   if (m.full < s.hungryBelow) return [m.name + ' is hungry: feed it!', ORANGE]
   if (s.tracks >= s.cap) return ['Tracks full: time to explore!', GREEN]
   if (s.tracks > 0) return [s.tracks + (s.tracks > 1 ? ' tracks' : ' track') + ' ready to explore', LILAC]

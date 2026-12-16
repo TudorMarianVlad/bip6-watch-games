@@ -52,6 +52,7 @@ const MAX_LV = 40
 const PARTY_MAX = 3
 const FULL_DECAY_PER_HOUR = 4 // FOOD 100 -> 0 in 25 hours
 const HUNGRY_BELOW = 25
+const JOY_LOSS_HUNGRY = 2 // JOY lost per hour spent hungry
 const HAPPY_FROM = 70
 const MOOD_EFFECT = 0.1 // happy: +10% attack and defence, hungry: -10%
 const TRAIN_XP_BASE = 3 // TRAIN: active minutes give XP, capped
@@ -63,6 +64,7 @@ const WILD_EVOLVED_CHANCE = 0.18 // ...and then this often
 const AI_REST_BELOW = 0.35 // wild ones that know Breather use it below this much HP
 const EVOLVE_JOY = 55
 const HP_REGEN_PER_MIN = 0.003 // 0.3% of max HP per minute outside battle (~5.5h for a full heal)
+const REVIVE_AT = 0.25 // a worn-out one cannot fight until it is back to this share of max HP
 const RESTS_PER_BATTLE = 2
 const CRIT_CHANCE = 1 / 16
 const CRIT_MULT = 1.5
@@ -153,6 +155,7 @@ let lastHeart = 0
 let lastFacing = 0
 let step = 'start'
 const notices = [] // messages shown (one screen each) before the den
+let pendingToasts = [] // step rewards waiting for the den to show them
 let screen = { name: '', ws: [], poss: [], taps: [], ui: {} }
 let slide = null // active menu slide: { old, dir, t0 }
 let scrollAnim = null // active guide scroll: { from, to, t0 }
@@ -214,7 +217,7 @@ for (const id in SPECIES) if (SPECIES[id].evo) PRE[SPECIES[id].evo] = id
 function statsOf(m) {
   const s = SPECIES[m.sp]
   const L = m.lv
-  const mood = m.joy >= HAPPY_FROM ? 1 + MOOD_EFFECT : m.full < HUNGRY_BELOW ? 1 - MOOD_EFFECT : 1
+  const mood = m.full < HUNGRY_BELOW ? 1 - MOOD_EFFECT : m.joy >= HAPPY_FROM ? 1 + MOOD_EFFECT : 1
   return {
     hp: Math.floor(((2 * s.hp * L) / 100 + L + 10) * 1.4 * (m.boss ? BOSS_HP_MULT : 1)),
     atk: Math.max(1, Math.floor(((2 * s.atk * L) / 100 + 5) * mood)),
@@ -224,6 +227,15 @@ function statsOf(m) {
 }
 function maxHp(m) {
   return statsOf(m).hp
+}
+// worn out (m.ko) ones sit out until they reach REVIVE_AT
+function canFight(m) {
+  if (m.ko && m.hp >= maxHp(m) * REVIVE_AT) m.ko = false
+  return m.hp >= 1 && !m.ko
+}
+// below 1 HP counts as worn out, so it reads 0
+function hpShown(hp) {
+  return hp < 1 ? 0 : Math.ceil(hp)
 }
 function xpNext(lv) {
   return Math.floor(12 + lv * lv * 1.9)
@@ -319,8 +331,10 @@ function passTime(ms, noHeal) {
   const h = ms / 3600000
   for (const m of st.mons) {
     if (st.party.indexOf(m.id) >= 0) {
+      // hours of this stretch spent below HUNGRY_BELOW
+      const hungryH = Math.max(0, h - Math.max(0, m.full - HUNGRY_BELOW) / FULL_DECAY_PER_HOUR)
       m.full = clamp(m.full - FULL_DECAY_PER_HOUR * h, 0, 100)
-      if (m.full < HUNGRY_BELOW) m.joy = clamp(m.joy - 2 * h, 0, 100)
+      m.joy = clamp(m.joy - JOY_LOSS_HUNGRY * hungryH, 0, 100)
     }
     // benched creatures still heal; only party members get hungry
     if (!noHeal) m.hp = clamp(m.hp + maxHp(m) * HP_REGEN_PER_MIN * h * 60, 0, maxHp(m))
@@ -395,11 +409,12 @@ function widgetSummary() {
   return {
     t: now(),
     started: st.started && !!m,
-    lead: m ? { sp: m.sp, name: SPECIES[m.sp].name, lv: m.lv, el: SPECIES[m.sp].el, el2: SPECIES[m.sp].el2 || null, elName: elName(SPECIES[m.sp]), elColor: ELEMENTS[SPECIES[m.sp].el].color, el2Color: SPECIES[m.sp].el2 ? ELEMENTS[SPECIES[m.sp].el2].color : 0, hp: m.hp, max: maxHp(m), full: m.full, joy: m.joy } : null,
+    lead: m ? { sp: m.sp, name: SPECIES[m.sp].name, lv: m.lv, el: SPECIES[m.sp].el, el2: SPECIES[m.sp].el2 || null, elName: elName(SPECIES[m.sp]), elColor: ELEMENTS[SPECIES[m.sp].el].color, el2Color: SPECIES[m.sp].el2 ? ELEMENTS[SPECIES[m.sp].el2].color : 0, hp: m.hp, max: maxHp(m), ko: !!m.ko, full: m.full, joy: m.joy } : null,
     team: partyMons().length,
     // the other two team members, shown smaller left and right of the lead
-    mates: partyMons().slice(1).map((p) => ({ sp: p.sp, lv: p.lv, hp: p.hp, max: maxHp(p) })),
-    resting: !partyMons().some((p) => p.hp >= 1),
+    mates: partyMons().slice(1).map((p) => ({ sp: p.sp, lv: p.lv, hp: p.hp, max: maxHp(p), ko: !!p.ko })),
+    resting: !partyMons().some(canFight),
+    reviveAt: REVIVE_AT,
     tracks: st.tracks,
     cap: TRACK_CAP,
     freeAt: st.freeAt,
@@ -415,20 +430,23 @@ function widgetSummary() {
     evolve: evo ? SPECIES[evo.sp].name : '',
     fullPerHour: FULL_DECAY_PER_HOUR,
     hungryBelow: HUNGRY_BELOW,
+    joyPerHour: JOY_LOSS_HUNGRY,
     hpPerMin: HP_REGEN_PER_MIN
   }
 }
 
 function load() {
   const s = freshState()
-  try {
-    const raw = storage.getItem('wristlings', '')
-    if (raw) {
+  // if reading throws, let it: build() shows the error and nothing gets saved over
+  const raw = storage.getItem('wristlings', '')
+  if (raw) {
+    try {
       const d = JSON.parse(raw)
       for (const k in s) if (d[k] !== undefined) s[k] = d[k]
+    } catch (e) {
+      console.log('WRISTLINGS could not read save: ' + e)
+      storage.setItem('wristlings_broken', raw) // keep a copy before starting over
     }
-  } catch (e) {
-    console.log('WRISTLINGS could not read save: ' + e)
   }
   // drop anything that points at a species that no longer exists
   s.mons = s.mons.filter((m) => SPECIES[m.sp])
@@ -481,7 +499,7 @@ function updateSteps() {
   if (st.started && !st.egg && st.eggDay !== day && stepsToday >= EGG_FIND_STEPS) {
     st.eggDay = day
     giveEgg()
-    if (screen.name === 'den') toast('You found an EGG! Walk to hatch it', GOLD)
+    pendingToasts.push('Found an EGG! Walk to hatch it')
   }
   if (stepsToday >= STREAK_STEPS && st.streak.day !== day) {
     st.streak.count = st.streak.day === dayKey(now() - 86400000) ? st.streak.count + 1 : 1
@@ -494,7 +512,7 @@ function updateSteps() {
     w.tracks = tracks
     const before = st.tracks
     st.tracks = Math.min(TRACK_CAP, st.tracks + n)
-    if (st.tracks > before && screen.name === 'den') toast('+' + (st.tracks - before) + ' TRACK' + (st.tracks - before > 1 ? 'S' : ''), GOLD)
+    if (st.tracks > before) pendingToasts.push('+' + (st.tracks - before) + ' TRACK' + (st.tracks - before > 1 ? 'S' : ''))
   }
   const berries = Math.floor(stepsToday / STEPS_PER_BERRY)
   while (w.berries < berries) {
@@ -547,7 +565,7 @@ function updateHeart() {
   if (st.train.day !== day) st.train = { day, used: 0 }
 }
 function trainMinutes() {
-  return activeMinutes < 0 ? 0 : Math.max(0, activeMinutes - st.train.used)
+  return activeMinutes < 0 ? 0 : Math.max(0, Math.min(activeMinutes, TRAIN_XP_CAP_MIN) - st.train.used)
 }
 
 function checkSleep() {
@@ -1172,6 +1190,8 @@ function toast(msg, color) {
 // where to go "home": evolutions first, then notices, then the den
 function home() {
   checkBook()
+  // JOY or PAI may have caught up since the last level-up
+  for (const m of st.mons) queueEvolution(m)
   st.pendingEvo = st.pendingEvo.filter((id) => {
     const m = monById(id)
     return m && canEvolve(m)
@@ -1236,7 +1256,8 @@ function buildDen() {
   mkArt(211, 12, 'ico_charm')
   u.charms = mkTextS(243, 8, 80, 36, 20, 0x8fe6ff, align.LEFT, '')
   u.walk = mkTextS(2, 46, W - 4, 20, 13, WHITE, align.CENTER_H, '')
-  u.facing = mkTextS(CX - 70, 66, 140, 20, 14, 0x8fe6ff, align.CENTER_H, '')
+  // compass on the right: each picture has its direction name under the dial
+  u.compass = mkArt(280, 66, 'ico_compass_off')
   // the egg you carry, left of your lead: it fills up as you walk, tap it to check or hatch
   u.egg = mkArt(26, 104, 'ico_egg')
   u.eggTxt = mkText(14, 156, 68, 20, 14, LILAC, align.CENTER_H, '')
@@ -1290,12 +1311,11 @@ function updateDen() {
       : (st.eggDay !== dayKey(now()) ? 'egg in ' + fmt(Math.max(0, EGG_FIND_STEPS - stepsToday)) : '')
     setText(u.walk, trackTxt + (eggTxt ? '  ·  ' + eggTxt : '') + '  ·  charm in ' + fmt(nextCharm) + '  ·  berry in ' + fmt(nextBerry))
   }
-  updateFacing()
   setSrc(u.img, 'mon/' + m.sp + '.png')
   setText(u.name, s.name + '  Lv ' + m.lv)
   const mx = maxHp(m)
   setBar(u.hp.bar, m.hp / mx, hpColor(m.hp / mx))
-  setText(u.hp.val, Math.ceil(m.hp) + '/' + mx)
+  setText(u.hp.val, hpShown(m.hp) + '/' + mx)
   setBar(u.food.bar, m.full / 100)
   setText(u.food.val, Math.round(m.full) + '')
   setBar(u.joy.bar, m.joy / 100)
@@ -1321,7 +1341,7 @@ function updateDen() {
     status = 'Your egg is hatching: tap it!'
     sc = GOLD
     keep = true
-  } else if (!partyMons().some((p) => p.hp >= 1)) {
+  } else if (!partyMons().some(canFight)) {
     status = 'Your team is resting...'
     sc = RED
     keep = true
@@ -1331,18 +1351,6 @@ function updateDen() {
   } else if (canEvolve(m) && m.joy < EVOLVE_JOY) {
     status = s.name + ' needs JOY to evolve'
     sc = PINK
-  } else if (condMet('north')) {
-    status = 'Facing north: something shimmers in the cold'
-    sc = 0x8fe6ff
-  } else if (condMet('dawn')) {
-    status = 'Facing the sunrise: a lark is singing'
-    sc = GOLD
-  } else if (condMet('dusk')) {
-    status = 'Facing the sunset: antlers glow on the horizon'
-    sc = GOLD
-  } else if (condMet('south')) {
-    status = 'Facing the midday sun: something bristles'
-    sc = GOLD
   } else if (condMet('battery')) {
     status = 'Low battery: something hungry for power is near'
     sc = ORANGE
@@ -1386,8 +1394,11 @@ function updateDen() {
     status = up
     sc = GOLD
   }
-  setText(u.status, status)
-  setTextColor(u.status, sc)
+  // dream / egg / resting / hungry / needs-JOY keep the status line over compass hints
+  u.statusMsg = status
+  u.statusColor = sc
+  u.statusLocked = keep || m.full < HUNGRY_BELOW || (canEvolve(m) && m.joy < EVOLVE_JOY)
+  updateFacing()
   if (st.dream) setArtButton(u.explore, true, 'btn_dream')
   else setArtButton(u.explore, true, st.tracks > 0 ? 'btn_explore' : 'btn_notracks')
   setBadge(u.explore, st.dream ? 0 : st.tracks)
@@ -1413,7 +1424,7 @@ function denIdle(t) {
   if (!u.img || !u.shadow) return
   const m = leadMon()
   let dy = 0
-  if (m.hp >= 1) {
+  if (canFight(m)) {
     const hungry = m.full < HUNGRY_BELOW
     const period = hungry ? BOB_HUNGRY_MS : m.joy >= HAPPY_FROM ? BOB_HAPPY_MS : BOB_MS
     const amp = hungry ? BOB_PX / 2 : BOB_PX
@@ -1428,18 +1439,51 @@ function denIdle(t) {
   setRect(u.shadow, { x: CX - Math.round(w / 2), w })
 }
 
-// the small compass line on the den ("facing NE"), refreshed often
+// what the compass has to say: [text, colour]
+function compassLine() {
+  if (condMet('north')) return ['Something shimmers in the cold', 0x8fe6ff]
+  if (condMet('dawn')) return ['A lark sings at sunrise', GOLD]
+  if (condMet('dusk')) return ['Antlers glow in the sunset', GOLD]
+  if (condMet('south')) return ['Something bristles in the sun', GOLD]
+  if (spunAround()) return ['spun! Tap EXPLORE', PINK]
+  if (heldSteady()) return ['steady: tap EXPLORE', GREEN]
+  return ['', WHITE]
+}
+
+// the compass on the den, refreshed often
 function updateFacing() {
   const u = screen.ui
-  if (!u.facing) return
+  if (!u.compass) return
+  // no compass on this watch: show nothing
+  setVisible(u.compass, !!compass)
   const h = heading()
   trackHeading(h, now())
-  setText(u.facing, h < 0 ? '' : 'facing ' + DIRS[dirIndex(h)] + (spunAround() ? '  spun!' : heldSteady() ? '  steady' : ''))
+  // each picture is the direction the watch is facing (its name is under the dial)
+  const idx = h < 0 ? -1 : dirIndex(h)
+  setSrc(u.compass, artSrc(idx < 0 ? 'ico_compass_off' : 'ico_compass_' + idx))
+  let line = ''
+  let color = WHITE
+  if (compass) {
+    if (idx < 0) line = 'Compass needs calibrating'
+    else {
+      const cl = compassLine()
+      line = cl[0]
+      color = cl[1]
+    }
+  }
+  // compass hints borrow the status line, unless an important status is showing
+  if (line && !u.statusLocked) {
+    setText(u.status, line)
+    setTextColor(u.status, color)
+  } else {
+    setText(u.status, u.statusMsg || '')
+    setTextColor(u.status, u.statusColor === undefined ? DIM : u.statusColor)
+  }
 }
 
 function explore() {
   const party = partyMons()
-  if (!party.some((p) => p.hp >= 1)) return toast('Your team needs rest first', RED)
+  if (!party.some(canFight)) return toast('Your team needs rest first', RED)
   if (st.dream) {
     st.dream = false
     const lv = clamp(leadMon().lv - 1, 3, MAX_LV)
@@ -1618,7 +1662,7 @@ function bossReward(lv) {
 function fightBoss() {
   const b = bossNow()
   if (b.won) return toast('Beaten! A new boss comes on Monday', GOLD)
-  if (!partyMons().some((p) => p.hp >= 1)) return toast('Your team needs rest first', RED)
+  if (!partyMons().some(canFight)) return toast('Your team needs rest first', RED)
   const e = enemyMon(b.sp, b.lv)
   e.boss = true
   e.hp = maxHp(e)
@@ -1729,7 +1773,7 @@ function nextHealthy(skip) {
   for (let k = 1; k <= n; k++) {
     const i = (skip + k + n) % n
     const m = monById(st.party[i])
-    if (i !== skip && m && m.hp >= 1) return i
+    if (i !== skip && m && canFight(m)) return i
   }
   return -1
 }
@@ -1994,7 +2038,9 @@ function buildBattle() {
   u.pHp = mkText(186, 230, 168, 22, 16, LILAC, align.RIGHT, '')
   // who moves first this turn (from both speeds; GUARD always goes first)
   u.order = mkText(186, 230, 100, 22, 16, GREEN, align.LEFT, '')
-  addTap(172, 178, 196, 78, openStats)
+  // tap your own panel (or creature) for its moves; the enemy panel stays the stats compare
+  addTap(172, 178, 196, 78, openBattleMoves)
+  addTap(PLAYER_POS.x, PLAYER_POS.y, 128, 112, openBattleMoves)
   // message
   mkArt(18, 260, 'pnl_msg')
   u.msg = mkText(26, 260, W - 52, 42, 19, WHITE, align.CENTER_H, '')
@@ -2020,6 +2066,7 @@ function buildBattle() {
   u.pop = { e: mkPop(ENEMY_POS.x + 4, ENEMY_POS.y + 30), p: mkPop(PLAYER_POS.x - 4, PLAYER_POS.y + 20) }
   buildStatsOverlay()
   buildSwapOverlay()
+  buildMoveInfoOverlay()
   // both creatures slide in when the battle starts
   if (!B.entered) {
     B.entered = true
@@ -2092,8 +2139,8 @@ function buildStatsOverlay() {
 }
 
 function moodText(m) {
-  if (m.joy >= HAPPY_FROM) return ['HAPPY +10%', PINK]
   if (m.full < HUNGRY_BELOW) return ['HUNGRY -10%', ORANGE]
+  if (m.joy >= HAPPY_FROM) return ['HAPPY +10%', PINK]
   return ['mood: normal', DIM]
 }
 
@@ -2102,6 +2149,12 @@ function wildCatchText(e) {
   const lo = pct(catchChance(e, 0))
   const hi = pct(catchChance(e, CATCH_PERFECT))
   return ['CATCH ' + (lo === hi ? hi : lo + '-' + hi), GOLD]
+}
+
+// tap your own side in battle: move list with details (same popup as the detail screen)
+function openBattleMoves() {
+  if (B.busy || B.over || B.queue.length) return
+  openMoveInfo(activeMon())
 }
 
 function openStats() {
@@ -2125,7 +2178,7 @@ function openStats() {
     setTextColor(col.el, ELEMENTS[s.el].color)
     STAT_ROWS.forEach((r, i) => {
       const hidden = c === 1 && !known
-      const v = r[1] === 'hp' ? Math.ceil(m.hp) + '/' + stats[c].hp : String(stats[c][r[1]])
+      const v = r[1] === 'hp' ? hpShown(m.hp) + '/' + stats[c].hp : String(stats[c][r[1]])
       setText(col.vals[i], hidden ? '?' : v)
       // the better number of each pair is green (only when both are known)
       const mine = stats[c][r[1]]
@@ -2145,16 +2198,91 @@ function closeStats() {
   o.open = false
 }
 
-// ---------- move details overlay (detail screen) ----------
-function moveDetailText(id) {
+// ---------- move details overlay (detail screen and battle) ----------
+function statusEffectText(kind) {
+  if (kind === 'burn') return '-' + pct(BURN_DMG) + ' HP after each move'
+  if (kind === 'freeze') return 'skips ' + FREEZE_TURNS + (FREEZE_TURNS === 1 ? ' turn' : ' turns')
+  return 'skips ' + SLEEP_TURNS[0] + '-' + SLEEP_TURNS[1] + ' turns'
+}
+
+// why a status would not stick on the battle foe, or '' if it can
+function statusBlockText(kind, foe) {
+  if (!foe) return ''
+  if (B.status.e) return 'ALREADY AFFECTED'
+  const els = elementsOf(SPECIES[foe.sp])
+  if (kind === 'burn' && els.indexOf('fire') >= 0) return 'IMMUNE (FIRE)'
+  if (kind === 'freeze' && els.indexOf('ice') >= 0) return 'IMMUNE (ICE)'
+  return ''
+}
+
+// normal (non-crit) damage range of an attack against `foe` in the current weather
+function damageRangeText(me, foe, mv) {
+  const a = statsOf(me)
+  const d = statsOf(foe)
+  const fs = SPECIES[foe.sp]
+  const eff = effectiveness(mv.el, fs.el, fs.el2)
+  const stab = mv.el && elementsOf(SPECIES[me.sp]).indexOf(mv.el) >= 0 ? SAME_ELEMENT_BONUS : 1
+  const base = (((2 * me.lv) / 5 + 2) * mv.pow * (a.atk / d.def)) / 50 + 2
+  const total = base * eff * stab * weatherMult(mv.el)
+  const lo = Math.max(1, Math.round(total * 0.85))
+  const hi = Math.max(1, Math.round(total))
+  return '~' + lo + (hi > lo ? '-' + hi : '') + ' dmg'
+}
+
+// three lines per move: base stats, battle context (or own-element bonus), status notes
+function moveDetailLines(id, m, foe) {
   const mv = MOVES[id]
   const el = mv.el ? ELEMENTS[mv.el].name : 'NORMAL'
-  if (mv.kind === 'heal') return el + '  HEAL ' + Math.round((mv.heal || 0.35) * 100) + '% HP'
-  if (mv.kind === 'guard') return el + '  BLOCK 60% DAMAGE'
-  if (mv.kind === 'status') return el + '  ' + STATUS[mv.status].label + '  ACC ' + (mv.acc || 100) + '%'
-  let t = el + '  POW ' + mv.pow + '  ACC ' + (mv.acc || 100) + '%'
-  if (mv.status) t += '  ' + Math.round((mv.chance || 0) * 100) + '% ' + STATUS[mv.status].label
-  return t
+  const acc = (mv.acc || 100) + '%'
+  const out = { l1: '', l2: '', l3: '', c2: LILAC, c3: LILAC }
+  if (mv.kind === 'heal') {
+    const frac = mv.heal || REST_HEAL
+    out.l1 = 'HEAL ' + pct(frac) + ' HP  (+' + Math.ceil(maxHp(m) * frac) + ' HP)'
+    return out
+  }
+  if (mv.kind === 'guard') {
+    out.l1 = 'BLOCK ' + pct(1 - GUARD_TAKEN) + ' DAMAGE'
+    out.l2 = mv.prio ? 'GOES FIRST' : ''
+    out.c2 = BLUE
+    return out
+  }
+  if (mv.kind === 'status') {
+    out.l1 = el + '  ' + STATUS[mv.status].label + '  ACC ' + acc
+    const blocked = statusBlockText(mv.status, foe)
+    if (blocked) {
+      out.l3 = blocked
+      out.c3 = ORANGE
+    } else {
+      out.l3 = STATUS[mv.status].label + ': ' + statusEffectText(mv.status)
+      out.c3 = STATUS[mv.status].color
+    }
+    return out
+  }
+  // attack: element, power and accuracy, then effectiveness + damage + same-element bonus
+  out.l1 = el + '  POW ' + mv.pow + '  ACC ' + acc
+  const tags = []
+  if (foe) {
+    const fs = SPECIES[foe.sp]
+    const eff = effectiveness(mv.el, fs.el, fs.el2)
+    tags.push(eff > 1 ? 'STRONG x' + SUPER_MULT : eff < 1 ? 'WEAK x' + WEAK_MULT : 'NORMAL')
+    tags.push(damageRangeText(m, foe, mv))
+    out.c2 = eff > 1 ? GREEN : eff < 1 ? ORANGE : LILAC
+  }
+  const same = mv.el && elementsOf(SPECIES[m.sp]).indexOf(mv.el) >= 0
+  if (same) tags.push('SAME +' + pct(SAME_ELEMENT_BONUS - 1))
+  out.l2 = tags.join('  ')
+  if (mv.status) {
+    const chance = Math.round((mv.chance || 0) * 100) + '%'
+    const blocked = statusBlockText(mv.status, foe)
+    if (blocked) {
+      out.l3 = STATUS[mv.status].label + ' ' + chance + ': ' + blocked
+      out.c3 = ORANGE
+    } else {
+      out.l3 = STATUS[mv.status].label + ' ' + chance + ': ' + statusEffectText(mv.status)
+      out.c3 = STATUS[mv.status].color
+    }
+  }
+  return out
 }
 
 function buildMoveInfoOverlay() {
@@ -2166,14 +2294,16 @@ function buildMoveInfoOverlay() {
   }
   add(mkRect(0, 0, W, H, INK, 0))
   add(mkArt(20, 20, 'pnl_big'))
-  add(mkTextS(30, 18, W - 60, 34, 28, GOLD, align.CENTER_H, 'MOVES'))
-  o.sub = add(mkTextS(30, 54, W - 60, 22, 14, LILAC, align.CENTER_H, ''))
-  for (let i = 0; i < 4; i++) {
-    const y = 92 + i * 68
+  add(mkTextS(30, 32, W - 60, 34, 28, GOLD, align.CENTER_H, 'MOVES'))
+  o.sub = add(mkTextS(30, 68, W - 60, 22, 14, LILAC, align.CENTER_H, ''))
+  for (let i = 0; i < 3; i++) {
+    const y = 96 + i * 88
     const row = {}
     row.dot = add(mkRect(38, y + 8, 10, 10, WHITE, 5))
-    row.name = add(mkTextS(56, y, 286, 30, 22, WHITE, align.LEFT, ''))
-    row.info = add(mkTextS(56, y + 30, 296, 24, 13, LILAC, align.LEFT, ''))
+    row.name = add(mkTextS(56, y, 300, 26, 22, WHITE, align.LEFT, ''))
+    row.info = add(mkTextS(56, y + 26, 304, 18, 13, LILAC, align.LEFT, ''))
+    row.extra = add(mkTextS(56, y + 43, 304, 18, 13, LILAC, align.LEFT, ''))
+    row.note = add(mkTextS(56, y + 60, 304, 18, 13, LILAC, align.LEFT, ''))
     o.rows.push(row)
   }
   o.hint = add(mkText(40, 388, W - 80, 24, 14, DIM, align.CENTER_H, 'tap anywhere to close'))
@@ -2184,7 +2314,11 @@ function openMoveInfo(m) {
   const o = screen.ui.moveInfo
   if (!o || o.open) return
   const ids = movesOf(m)
+  const foe = screen.name === 'battle' && B.enemy ? B.enemy : null
   setText(o.sub, SPECIES[m.sp].name + '  Lv ' + m.lv)
+  // show first, then fill in (as the stats and swap panels do)
+  o.ws.forEach((w) => setVisible(w, true))
+  o.open = true
   for (let i = 0; i < o.rows.length; i++) {
     const row = o.rows[i]
     const id = ids[i]
@@ -2192,16 +2326,22 @@ function openMoveInfo(m) {
       setVisible(row.dot, false)
       setText(row.name, '')
       setText(row.info, '')
+      setText(row.extra, '')
+      setText(row.note, '')
       continue
     }
     const mv = MOVES[id]
+    const lines = moveDetailLines(id, m, foe)
     setRect(row.dot, { color: mv.el ? ELEMENTS[mv.el].color : DIM })
     setVisible(row.dot, true)
     setText(row.name, mv.name)
-    setText(row.info, moveDetailText(id))
+    setText(row.info, lines.l1)
+    setText(row.extra, lines.l2)
+    setText(row.note, lines.l3)
+    setTextColor(row.info, LILAC)
+    setTextColor(row.extra, lines.c2)
+    setTextColor(row.note, lines.c3)
   }
-  o.ws.forEach((w) => setVisible(w, true))
-  o.open = true
 }
 
 function closeMoveInfo() {
@@ -2246,7 +2386,7 @@ function openSwap() {
   for (let i = 0; i < st.party.length; i++) {
     if (i === B.pIdx) continue
     const m = monById(st.party[i])
-    if (m && m.hp >= 1) choices.push(i)
+    if (m && canFight(m)) choices.push(i)
   }
   if (!choices.length) return
   // only one option: don't waste a tap on a menu
@@ -2266,7 +2406,7 @@ function openSwap() {
     setText(r.name, s.name)
     setText(r.lv, 'Lv ' + m.lv)
     setBar(r.bar, m.hp / mx, hpColor(m.hp / mx))
-    setText(r.hp, Math.ceil(m.hp) + '/' + mx)
+    setText(r.hp, hpShown(m.hp) + '/' + mx)
   })
 }
 
@@ -2284,7 +2424,7 @@ function updateBattle() {
   const em = maxHp(e)
   setBar(u.pBar, B.shown.p / pm, hpColor(B.shown.p / pm))
   setBar(u.eBar, B.shown.e / em, hpColor(B.shown.e / em))
-  setText(u.pHp, Math.ceil(B.shown.p) + ' / ' + pm)
+  setText(u.pHp, hpShown(B.shown.p) + ' / ' + pm)
   const ps = statsOf(m).spd
   const es = statsOf(e).spd
   const pst = B.status.p
@@ -2392,7 +2532,7 @@ function act(kind, mvId) {
     const next = typeof mvId === 'number' ? mvId : nextHealthy(B.pIdx)
     if (next < 0 || next === B.pIdx) return
     const pick = monById(st.party[next])
-    if (!pick || pick.hp < 1) return
+    if (!pick || !canFight(pick)) return
     const old = activeMon()
     B.pIdx = next
     B.status.p = null
@@ -2570,7 +2710,7 @@ function enemyFainted() {
   }
   addXpLine(p, xp)
   for (const m of partyMons()) {
-    if (m === p || m.hp < 1) continue
+    if (m === p || !canFight(m)) continue
     addXpLine(m, Math.floor(xp / 2))
   }
   if (Math.random() < BERRY_DROP) {
@@ -2604,6 +2744,8 @@ function sendIn(idx, hp) {
 
 function playerFainted() {
   const m = activeMon()
+  m.hp = 0
+  m.ko = true
   say(SPECIES[m.sp].name + ' is worn out!', () => {
     B.fx.p.drop = now()
     buzz('strong', 'battle')
@@ -2618,9 +2760,7 @@ function playerFainted() {
   }
   B.over = true
   say('Your team is worn out!')
-  say('You hurry home to rest.', () => {
-    for (const p of partyMons()) p.hp = Math.max(p.hp, 1)
-  })
+  say('You hurry home to rest.')
   say('', () => home(), 0)
 }
 
@@ -2797,7 +2937,7 @@ function caught() {
   const xp = Math.round((8 + e.lv * 6) / 2)
   const msgs = gainXp(p, xp)
   for (const mate of partyMons()) {
-    if (mate !== p && mate !== m && mate.hp >= 1) {
+    if (mate !== p && mate !== m && canFight(mate)) {
       msgs.push(...gainXp(mate, Math.floor(xp / 2)).filter((x) => x.indexOf(' XP') < 0))
     }
   }
@@ -2950,7 +3090,7 @@ function buildTeam(page) {
     // element dots, right beside the HP bar (same as the swap menu)
     drawElDots(244, y + 44, s, 10)
     const hungry = m.full < HUNGRY_BELOW
-    mkText(270, y + 36, 82, 26, 15, hungry ? ORANGE : LILAC, align.RIGHT, Math.ceil(m.hp) + '/' + mx)
+    mkText(270, y + 36, 82, 26, 15, hungry ? ORANGE : LILAC, align.RIGHT, hpShown(m.hp) + '/' + mx)
     addTap(28, y, W - 56, 72, () => goto('detail', { id: m.id, page }, 1))
   })
   if (pages > 1) {
@@ -3013,15 +3153,13 @@ function buildDetail(arg) {
     setBar(mkBar(96, y, 200, 10, color), frac, color)
     mkText(300, y - 5, 60, 20, 15, LILAC, align.LEFT, val)
   }
-  row(212, 'HP', m.hp / st2.hp, hpColor(m.hp / st2.hp), Math.ceil(m.hp) + '/' + st2.hp)
+  row(212, 'HP', m.hp / st2.hp, hpColor(m.hp / st2.hp), hpShown(m.hp) + '/' + st2.hp)
   row(230, 'XP', m.lv >= MAX_LV ? 1 : m.xp / xpNext(m.lv), BLUE, m.lv >= MAX_LV ? 'MAX' : Math.floor((m.xp / xpNext(m.lv)) * 100) + '%')
   row(248, 'FOOD', m.full / 100, ORANGE, Math.round(m.full) + '')
   row(266, 'JOY', m.joy / 100, PINK, Math.round(m.joy) + '')
-  mkText(24, 276, W - 48, 22, 16, WHITE, align.CENTER_H, 'ATK ' + st2.atk + '   DEF ' + st2.def + '   SPD ' + st2.spd + (s.evo ? '   evolves Lv ' + s.evoLv + (s.evoPai ? ' + ' + s.evoPai + ' PAI' : '') + (s.evoSteps ? ' + ' + fmt(s.evoSteps) + ' steps' : '') : ''))
-  mkText(24, 296, W - 48, 22, 16, LILAC, align.CENTER_H, movesOf(m).map((id) => MOVES[id].name).join('  /  '))
-  mkText(24, 314, W - 48, 16, 13, DIM, align.CENTER_H, 'tap moves for details')
-  addTap(24, 290, W - 48, 40, () => openMoveInfo(m))
-  buildMoveInfoOverlay()
+  mkText(24, s.evo ? 278 : 288, W - 48, 20, 16, WHITE, align.CENTER_H, 'ATK ' + st2.atk + '   DEF ' + st2.def + '   SPD ' + st2.spd)
+  if (s.evo) mkText(24, 298, W - 48, 20, 15, LILAC, align.CENTER_H, 'evolves at Lv ' + s.evoLv + (s.evoPai ? ' + ' + s.evoPai + ' PAI' : '') + (s.evoSteps ? ' + ' + fmt(s.evoSteps) + ' steps' : ''))
+  mkArtButton(26, 62, 'btn_moves', () => openMoveInfo(m))
   const slot = st.party.indexOf(m.id)
   mkArtButton(34, 322, slot === 0 ? 'btn_leader' : 'btn_lead', () => {
     if (slot === 0) return
@@ -3044,6 +3182,8 @@ function buildDetail(arg) {
   })
   mkArtButton(252, 322, 'btn_feed_s', () => goto('feed', { id: m.id, back: 'detail', page: arg.page }, 1))
   mkArtButton(95, 376, 'btn_back', () => gotoBack('team', arg.page))
+  // built last, so no button is drawn on top of the panel
+  buildMoveInfoOverlay()
 }
 
 function tickDetail(t) {
@@ -3330,6 +3470,7 @@ function resetGame() {
   st = freshState()
   st.settings = keep
   notices.length = 0
+  pendingToasts = []
   save()
   goto('starter')
   toast('NEW GAME', WHITE)
@@ -3476,7 +3617,7 @@ function guidePages() {
       text:
         'Up to ' + PARTY_MAX + ' fight in your PARTY; the LEAD goes first. Set them in TEAM.\n\n' +
         'Win: the one that won gets full XP, other standing party members half.\n\n' +
-        'Worn out? The next one jumps in.\n' +
+        'Worn out? The next one jumps in. A worn-out one cannot fight until it is back to ' + pct(REVIVE_AT) + ' HP.\n' +
         'Out of battle they heal ' + pct(HP_REGEN_PER_MIN * 60) + ' of HP an hour.\n\n' +
         'Extras can be RELEASED from their details for 1 berry (your Book keeps them).'
     },
@@ -3761,14 +3902,13 @@ const SCREENS = {
 // 350 ms after touch-down. The catch screen fires on touch-down for timing.
 // On the guide, MOVE events drag the document and swipes scroll a chunk.
 let down = null
-let upSeen = false
+let liftSeen = false // true once this watch has reported a finger lift
 let lastMoveAt = 0
 
 function onDown(e) {
   try {
     if (slide) return
     if (!e || typeof e.x !== 'number') return
-    upSeen = false
     lastMoveAt = 0
     if (screen.instant) return fireTap(e.x, e.y)
     const t = now()
@@ -3815,7 +3955,7 @@ function onMove(e) {
 }
 function onUp(e) {
   try {
-    upSeen = true
+    liftSeen = true
     const d = down
     down = null
     if (!d || d.scr !== screen) return
@@ -3924,7 +4064,7 @@ function tick() {
     const t = now()
     tickSlide(t)
     tickScroll(t)
-    if (down && !upSeen && t - (down.dragged ? lastDrag : down.t) > 350) {
+    if (down && !liftSeen && t - (down.dragged ? lastDrag : down.t) > 350) {
       const d = down
       down = null
       if (d.scr === screen && !d.dragged) fireTap(d.x, d.y)
@@ -3935,6 +4075,10 @@ function tick() {
       setVisible(screen.ui.toast, false)
     }
     const n = screen.name
+    if (n === 'den' && !slide && pendingToasts.length) {
+      toast(pendingToasts.join('\n'), GOLD)
+      pendingToasts = []
+    }
     if (n === 'battle') tickBattle(t)
     else if (n === 'catch') tickCatch(t)
     else if (n === 'evolve') tickEvolve(t)
@@ -3949,7 +4093,7 @@ function tick() {
     // make it snap. Leave the moving screen alone until the slide finishes.
     if (n === 'den' && !slide) denIdle(t)
     // elapsed-time check: t % 500 can skip or double-fire when the timer drifts
-    if (n === 'den' && !slide && t - lastFacing >= 500) {
+    if (n === 'den' && !slide && t - lastFacing >= 250) {
       lastFacing = t
       updateFacing()
     }
@@ -4006,6 +4150,7 @@ Page({
       notices.length = 0
       weatherCache = { t: 0, kind: null }
       storage = new LocalStorage()
+      st = null
       st = load()
       const t = now()
       if (st.last) passTime(t - st.last)
