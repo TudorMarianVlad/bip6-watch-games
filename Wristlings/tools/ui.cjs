@@ -525,9 +525,119 @@ function eggIcon(ready) {
   return cv
 }
 
-// The den compass icons (ico_compass_0..7 + ico_compass_off) are imported pixel art,
-// not drawn here: see CUSTOM in main(). Their PNGs live in assets/.../ui/ and are
-// left untouched when this generator runs.
+// the den compass, pixel art on a 40 px grid drawn at 2x. The letters stay put and
+// the needle's red end points at the way you face: dir 0-7 = N, NE ... clockwise;
+// -1 = no needle (the compass needs calibrating)
+const COMPASS_LETTERS = {
+  N: ['#...#', '##..#', '#.#.#', '#..##', '#...#'],
+  E: ['####', '#...', '###.', '#...', '####'],
+  S: ['.###', '#...', '.##.', '...#', '###.'],
+  W: ['#...#', '#...#', '#.#.#', '##.##', '#...#']
+}
+function compassIcon(dir) {
+  const G = 40
+  const cv = new Canvas(G * 2, G * 2)
+  const dot = (x, y, color) => cv.rect(x * 2, y * 2, 2, 2, 0, solid(color))
+  const a = (dir * Math.PI) / 4
+  const len = dir % 2 ? 12.5 : 8.4 // diagonals have no letter in the way
+  // is (dx, dy) from the centre inside the needle, grown by `pad`? 1 red, -1 blue
+  const needle = (dx, dy, pad) => {
+    if (dir < 0) return 0
+    const along = dx * Math.sin(a) - dy * Math.cos(a)
+    const side = Math.abs(dx * Math.cos(a) + dy * Math.sin(a))
+    if (Math.abs(along) > len + pad) return 0
+    return side <= 3.2 * (1 - Math.abs(along) / (len + 1)) + pad ? (along >= 0 ? 1 : -1) : 0
+  }
+  for (let y = 0; y < G; y++) {
+    for (let x = 0; x < G; x++) {
+      const dx = x + 0.5 - G / 2
+      const dy = y + 0.5 - G / 2
+      const r = Math.hypot(dx, dy)
+      if (r > 20) continue
+      let color = dy + dx < 0 ? 0xe4dfff : 0xc8c0ff // face, shaded lower right
+      if (r > 19) color = INK
+      else if (r > 17) color = dy + dx < 0 ? 0x7a68d0 : 0x4b3f8f // rim
+      else if (r > 16) color = INK
+      else {
+        const n = needle(dx, dy, 0)
+        if (n) color = n > 0 ? 0xff5c5c : 0x3d8bef
+        else if (needle(dx, dy, 1)) color = INK
+        if (r <= 3) color = r > 1.5 ? INK : 0xffd84d
+      }
+      dot(x, y, color)
+    }
+  }
+  const letter = (ch, x, y) => COMPASS_LETTERS[ch].forEach((row, j) => {
+    for (let i = 0; i < row.length; i++) if (row[i] === '#') dot(x + i, y + j, INK)
+  })
+  letter('N', 18, 5)
+  letter('S', 18, 30)
+  letter('W', 5, 18)
+  letter('E', 31, 18)
+  return cv
+}
+
+// the small green den button that opens the compass: a mini dial with the same
+// red/blue needle, drawn in the chunky button style of the other den buttons
+function compassButton() {
+  const cv = button(34, 36, C.green, '')
+  const cx = 17
+  const cy = 15
+  // dial: ink edge, purple rim, ink ring, pale face (same colours as the den compass)
+  cv.ellipse(cx, cy, 10.4, 10.4, solid(INK))
+  cv.ellipse(cx, cy, 9.3, 9.3, solid(0x5b4fb0))
+  cv.ellipse(cx, cy, 8, 8, solid(INK))
+  cv.ellipse(cx, cy, 7.1, 7.1, vgrad([[0, 0xf1edff], [1, 0xc8c0ff]], cy - 7, cy + 7))
+  // needle: ink diamond, red north half, blue south half, gold hub
+  cv.poly([[cx, cy - 6.6], [cx + 3.1, cy], [cx, cy + 6.6], [cx - 3.1, cy]], solid(INK))
+  cv.poly([[cx, cy - 5.2], [cx + 2, cy - 0.4], [cx - 2, cy - 0.4]], solid(0xff5c5c))
+  cv.poly([[cx, cy + 5.2], [cx + 2, cy + 0.4], [cx - 2, cy + 0.4]], solid(0x3d8bef))
+  cv.ellipse(cx, cy, 2, 2, solid(INK))
+  cv.ellipse(cx, cy, 1.2, 1.2, solid(0xffd84d))
+  return cv
+}
+
+// a five-point star, used by the goal button and the mini badges
+function starPoints(cx, cy, outer, inner) {
+  const pts = []
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 ? inner : outer
+    const a = -Math.PI / 2 + (i * Math.PI) / 5
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r])
+  }
+  return pts
+}
+
+// the purple den button that opens daily/weekly goals: a chunky gold star
+function goalButton() {
+  const cv = button(34, 36, C.purple, '')
+  const cx = 17
+  const cy = 15
+  cv.poly(starPoints(cx, cy + 0.4, 11.7, 5.4), solid(INK))
+  cv.poly(starPoints(cx, cy + 0.2, 10.7, 4.9), solid(0xb87818))
+  cv.poly(starPoints(cx, cy - 0.3, 9.6, 4.4), vgrad([[0, 0xfff6b8], [0.45, 0xffd84d], [1, 0xe0a92a]], cy - 10, cy + 10))
+  cv.ellipse(cx - 3.2, cy - 3.6, 1.6, 1, solid(0xffffff, 0.85))
+  cv.ellipse(cx + 9, cy - 9, 1.2, 1.2, solid(0xffffff, 0.8))
+  cv.ellipse(cx - 9, cy + 8, 0.9, 0.9, solid(0xfff5b0, 0.65))
+  return cv
+}
+
+// the little star on an achievement tile (dim when still locked)
+function starIcon(active) {
+  const cv = new Canvas(26, 26)
+  const c = 13
+  cv.poly(starPoints(c, c + 0.3, 11.8, 5.4), solid(INK))
+  cv.poly(starPoints(c, c, 10.4, 4.8), solid(active ? 0xe0a92a : 0x3b3560))
+  cv.poly(starPoints(c, c - 0.4, 9.2, 4.2), active
+    ? vgrad([[0, 0xfff5b0], [0.45, 0xffd84d], [1, 0xe0a92a]], c - 10, c + 10)
+    : solid(0x5a5588))
+  if (active) {
+    cv.ellipse(c - 3, c - 4, 1.7, 1.1, solid(0xffffff, 0.8))
+    cv.ellipse(c + 9, c - 9, 1.2, 1.2, solid(0xfff5b0, 0.9))
+    cv.ellipse(c - 9, c + 8, 0.9, 0.9, solid(0xfff5b0, 0.6))
+  }
+  return cv
+}
 
 // ---------- everything the game uses ----------
 const C = {
@@ -586,6 +696,12 @@ function art() {
   add('btn_train_off', button(76, 50, C.off, 'TRAIN', off(den)))
   add('ico_egg', eggIcon(false))
   add('ico_egg_ready', eggIcon(true))
+  for (let d = 0; d < 8; d++) add('ico_compass_' + d, compassIcon(d))
+  add('ico_compass_off', compassIcon(-1))
+  add('btn_compass', compassButton())
+  add('btn_goals', goalButton())
+  add('ico_star', starIcon(true))
+  add('ico_star_off', starIcon(false))
   // weekly boss (swipe right on the den)
   add('btn_fight', button(300, 56, C.red, 'FIGHT!', big))
   add('btn_fight_off', button(300, 56, C.off, 'BEATEN', off(big)))
@@ -601,6 +717,7 @@ function art() {
   // general
   add('btn_back', button(200, 50, C.neutral, 'BACK'))
   add('btn_back_s', button(150, 50, C.neutral, 'BACK'))
+  add('btn_all', button(150, 50, C.blue, 'ALL LIST'))
   add('btn_ok', button(200, 54, C.green, 'OK'))
   add('btn_ok_off', button(200, 54, C.off, '...', { textColor: 0xb0a8d0 }))
   add('btn_prev', button(80, 50, C.neutral, '<'))
@@ -632,11 +749,17 @@ function art() {
   add('pnl_msg', panel(354, 42, { r: 14, alpha: 0.96 }))
   add('pnl_big', panel(350, 404, { r: 26, alpha: 1 }))
   add('pnl_row', panel(334, 72))
+  add('pnl_row_s', panel(334, 56, { r: 14 }))
   add('pnl_cell', panel(76, 80, { r: 14 }))
   add('pnl_cell_feed', panel(78, 92, { r: 16 }))
   add('pnl_card', panel(118, 186, { r: 18 }))
   add('pnl_card_sel', panel(118, 186, { r: 18, edge: 0xffd84d, top: 0x4a3f9a, bottom: 0x2a2360 }))
   add('pnl_chip', panel(124, 36, { r: 18 }))
+  add('pnl_chip_s', panel(104, 32, { r: 16 }))
+  add('pnl_goal', panel(334, 80))
+  add('pnl_goal_hot', panel(334, 80, { edge: 0xffd84d, top: 0x4a3f9a, bottom: 0x2a2360 }))
+  add('pnl_badge', panel(162, 62, { r: 14 }))
+  add('pnl_badge_done', panel(162, 62, { r: 14, edge: 0xffd84d, top: 0x4a3f9a, bottom: 0x2a2360 }))
   add('pnl_toast', panel(320, 66, { r: 22, alpha: 0.97, edge: 0xffd84d }))
   add('plate140', plate(140))
   add('plate152', plate(152))
@@ -651,6 +774,7 @@ function art() {
   add('t_team', title('TEAM', 4, white))
   add('t_swap', title('SWAP!', 4, gold))
   add('t_book', title('BOOK', 4, white))
+  add('t_goals', title('GOALS', 4, gold))
   add('t_catch', title('CATCH!', 4.5, gold))
   add('t_evolution', title('EVOLUTION', 3.75, gold))
   add('t_stats', title('STATS', 3.5, gold))
@@ -678,18 +802,14 @@ function art() {
 // ---------- write ----------
 const ROOT = path.join(__dirname, '..', 'assets')
 const PLATFORMS = ['default.s', 'default.r', 'default.b']
-// hand-imported UI images: not drawn by this script, only their sizes are recorded
+// hand-tuned UI images not drawn by this script: only their sizes are recorded
 // in page/uiart.js and their PNGs are read back for the preview sheet
 const CUSTOM = {
-  ico_compass_0: [92, 126],
-  ico_compass_1: [92, 126],
-  ico_compass_2: [92, 126],
-  ico_compass_3: [92, 126],
-  ico_compass_4: [92, 126],
-  ico_compass_5: [92, 126],
-  ico_compass_6: [92, 126],
-  ico_compass_7: [92, 126],
-  ico_compass_off: [92, 126]
+  btn_shop: [34, 36],
+  btn_rest: [76, 50],
+  btn_rest_off: [76, 50],
+  btn_filter_clear: [140, 36],
+  btn_filter_done: [140, 36]
 }
 
 function main() {

@@ -125,7 +125,7 @@ A name with `(+element)` has that element as its second type.
 | Rare: midnight (23:00–01:00) | Midnyx |
 | Rare: 30 high-heart-rate minutes in a day | Pulsarex |
 | Rare: full-moon night | Selenyx |
-| Dream visitor: after a good night's sleep | Lullamoth |
+| Dream visitor: after a night of 7h+ sleep | Lullamoth |
 | Legend: 500,000 steps counted | Terramble |
 | Legend: 7-day streak of 5,000+ steps a day | Emberwing |
 | Night only (20:00–06:00) | Gloomlet, Shadeling, Duskwraith, Nibbat, Flitfang, Vesperwing, Moonkit, Crescat, Lunacat, Dimmouse |

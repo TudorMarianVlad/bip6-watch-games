@@ -14,8 +14,8 @@
 // YOUR BODY PLAYS TOO
 //   * Steps: tracks, berries (every 800) and charms (every 1,500).
 //   * Heart rate: minutes today well above your resting pulse become TRAIN XP.
-//   * Sleep: a good night heals the whole team; enough REM sleep can bring a
-//     rare Dream visitor in the morning.
+//   * Sleep: a good night heals the whole team; a night of 7h or more can
+//     bring a rare Dream visitor in the morning.
 //   * Time: Shadow Wristlings only come out at night (20:00 - 06:00).
 //
 // CARE
@@ -33,12 +33,12 @@ import { Time, Step, HeartRate, Sleep, Weather, Calorie, Pai, Battery, Compass, 
 import { onGesture, offGesture, GESTURE_LEFT, GESTURE_RIGHT, GESTURE_UP, GESTURE_DOWN } from '@zos/interaction'
 import { setScrollLock } from '@zos/page'
 import { ART } from './uiart'
-import { ELEMENTS, SHORT, STRONG, MOVES, SPECIES, BOOK, STARTERS, BERRIES, effectiveness, elementsOf, FAV_FULL_BONUS, FAV_JOY_BONUS } from './data'
+import { ELEMENTS, SHORT, STRONG, MOVES, SPECIES, BOOK, STARTERS, BERRIES, TREATS, effectiveness, elementsOf, FAV_FULL_BONUS, FAV_JOY_BONUS } from './data'
 
 // ---------- balance ----------
 const TICK_MS = 50
-const SLIDE_MS = 230 // menu transition: quick enough to stay snappy
-const SLIDE_NAMES = { den: 1, guide: 1, settings: 1, team: 1, detail: 1, feed: 1, book: 1, boss: 1 }
+const SLIDE_MS = 170 // menu transition: taps are ignored while it runs, so keep it short
+const SLIDE_NAMES = { den: 1, guide: 1, settings: 1, team: 1, detail: 1, feed: 1, book: 1, boss: 1, goals: 1, shop: 1 }
 const READ_ONLY_SCREENS = { guide: 1, book: 1, boss: 1, team: 1, detail: 1 }
 const STEPS_PER_TRACK = 300
 const TRACK_CAP = 6
@@ -58,12 +58,18 @@ const MOOD_EFFECT = 0.1 // happy: +10% attack and defence, hungry: -10%
 const TRAIN_XP_BASE = 3 // TRAIN: active minutes give XP, capped
 const TRAIN_XP_CAP_MIN = 30 // at most this many active minutes count per day
 const GOOD_SLEEP_MIN = 360 // a night this long (minutes) fully heals the team
+const DREAM_SLEEP_MIN = 420 // a night this long (minutes) can bring the dream visitor
+const DREAM_CHANCE = 0.12 // ...this often after a qualifying night
+const DREAM_PITY_NIGHTS = 10 // ...and surely after this many dry qualifying nights
 const WILD_EVOLVED_LV = 13 // evolved forms show up wild once your lead is this level
 const WILD_FINAL_LV = 28 // ...and fully evolved ones (the third stage) once it is this level
 const WILD_EVOLVED_CHANCE = 0.18 // ...and then this often
 const AI_REST_BELOW = 0.35 // wild ones that know Breather use it below this much HP
 const EVOLVE_JOY = 55
 const HP_REGEN_PER_MIN = 0.003 // 0.3% of max HP per minute outside battle (~5.5h for a full heal)
+const DEN_REST_HEAL = 0.5 // den REST: free heal of this share of max HP
+const REST_COOLDOWN_MS = 2 * 60 * 60 * 1000 // den REST: free party heal every 2 hours
+const REST_ANIM_MS = 1800 // the short nap shown while resting
 const REVIVE_AT = 0.25 // a worn-out one cannot fight until it is back to this share of max HP
 const RESTS_PER_BATTLE = 2
 const CRIT_CHANCE = 1 / 16
@@ -76,6 +82,18 @@ const REST_HEAL = 0.35
 const FEED_HEAL = 0.2
 const BERRY_DROP = 0.35 // chance of a berry after a win
 const CHARM_DROP = 0.15 // chance of a charm after a win
+// gold and the shop (placeholder numbers: tune by playing; steps stay the main economy)
+const GOLD_CAP = 9999
+const WIN_GOLD_MIN = 8 // a wild win pays this...
+const WIN_GOLD_MAX = 15 // ...up to this
+const BOSS_GOLD = 150 // beating the weekly boss
+const RELEASE_GOLD = 5 // releasing a Wristling
+const SHOP_VOLUME = 5 // the x5 chip on berry rows
+const BAG_CAP = 99 // most you can hold of any bag item
+const LURE_MS = 30 * 60000 // a Lure works this long
+const LURE_RARE_MULT = 2 // ...and makes rare ones this much as likely
+const XP_CANDY_XP = 300 // one XP Candy gives this much XP
+const XP_CANDY_PER_DAY = 3 // ...at most this many a day
 // catching: chance = (BASE + HP * (missing HP) + timing bonus) x the rarity's mult
 const CATCH_BASE = 0.15
 const CATCH_HP = 0.5
@@ -140,6 +158,130 @@ const PINK = 0xff7ac8
 const PURPLE = 0x9b6cff
 const BLUE = 0x4db8ff
 const LILAC = 0xc8c0ff // soft text on dark panels
+
+// ---------- shop: items, prices, daily stock (placeholder prices) ----------
+// kind: berry (st.berries), treat (st.bag), charm (st.charms), tool (st.bag)
+function treatSub(t) {
+  if (t.heal) return '+' + t.full + ' food, heals ' + Math.round(t.heal * 100) + '% HP'
+  if (t.xp) return '+' + t.full + ' food, +' + t.xp + ' XP'
+  return '+' + t.full + ' food, +' + t.joy + ' joy'
+}
+// berries and treats keep their feeding numbers (full, joy, heal, xp) so the BAG can feed them
+const SHOP_ITEMS = BERRIES.map((b) => Object.assign({}, b, {
+  kind: 'berry', icon: 'item/berry_' + b.id + '.png',
+  price: b.id === 'gold' ? 35 : 10, limit: 10, sub: '+' + b.full + ' food, +' + b.joy + ' joy'
+})).concat(TREATS.map((t) => Object.assign({}, t, {
+  kind: 'treat', icon: 'item/it_' + t.id + '.png',
+  price: 25, limit: 10, sub: treatSub(t)
+})), [
+  { id: 'charm', kind: 'charm', name: 'Charm', icon: 'item/it_charm.png', price: 40, limit: 3, sub: 'one catch attempt' },
+  { id: 'lure', kind: 'tool', name: 'Lure', icon: 'item/it_lure.png', price: 60, limit: 3, sub: 'rares x' + LURE_RARE_MULT + ' for ' + Math.round(LURE_MS / 60000) + ' min' },
+  { id: 'xpcandy', kind: 'tool', name: 'XP Candy', icon: 'item/it_xpcandy.png', price: 80, limit: 5, sub: '+' + XP_CANDY_XP + ' XP, ' + XP_CANDY_PER_DAY + '/day' },
+  { id: 'herb', kind: 'tool', name: 'Revive Herb', icon: 'item/it_herb.png', price: 120, limit: 3, sub: 'cures a worn-out one' },
+  { id: 'incubator', kind: 'tool', name: 'Incubator', icon: 'item/it_incubator.png', price: 100, limit: 2, sub: 'halves egg hatch steps' }
+])
+const SHOP_PERMANENT = ['red', 'charm'] // always in stock beside the 4 rotating ones
+const SHOP_CHEAPEST = Math.min(...SHOP_ITEMS.map((x) => x.price))
+function shopItem(id) {
+  for (const x of SHOP_ITEMS) if (x.id === id) return x
+  return null
+}
+// 4 rotating items picked from the date, so the stock changes every day
+function dailyStock() {
+  const pool = SHOP_ITEMS.map((x) => x.id).filter((id) => SHOP_PERMANENT.indexOf(id) < 0)
+  const dn = Math.floor(new Date(now()).setHours(12, 0, 0, 0) / 86400000)
+  let seed = (dn * 2654435761) >>> 0
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed
+  }
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = rnd() % (i + 1)
+    const t = pool[i]
+    pool[i] = pool[j]
+    pool[j] = t
+  }
+  const out = SHOP_PERMANENT.filter((id) => !!shopItem(id))
+  for (let i = 0; i < 4 && i < pool.length; i++) out.push(pool[i])
+  return out
+}
+// gold, capped; old saves read it as 0
+function addGold(n) {
+  st.gold = clamp((st.gold || 0) + n, 0, GOLD_CAP)
+}
+// shop state (today's purchases) rolls over at midnight; seenDay drives the den badge
+function syncShop() {
+  if (!st.shop) st.shop = { day: 0, bought: {}, seenDay: 0 }
+  if (!st.shop.bought) st.shop.bought = {}
+  const day = dayKey(now())
+  if (st.shop.day !== day) {
+    st.shop.day = day
+    st.shop.bought = {}
+  }
+  return st.shop
+}
+function shopBought(id) {
+  return syncShop().bought[id] || 0
+}
+function shopLeft(item) {
+  return Math.max(0, item.limit - shopBought(item.id))
+}
+// bag: treats and tools (berries stay in st.berries, charms in st.charms)
+function bagCount(id) {
+  return st.bag && st.bag[id] ? st.bag[id] : 0
+}
+function bagAdd(id, n) {
+  if (!st.bag) st.bag = {}
+  st.bag[id] = clamp(bagCount(id) + n, 0, BAG_CAP)
+}
+function bagTake(id, n) {
+  if (bagCount(id) < n) return false
+  st.bag[id] -= n
+  if (st.bag[id] <= 0) delete st.bag[id]
+  return true
+}
+function lureActive() {
+  return (st.lureUntil || 0) > now()
+}
+// XP Candy daily cap
+function xpCandyLeft() {
+  const day = dayKey(now())
+  if (!st.toolDay || st.toolDay.day !== day) return XP_CANDY_PER_DAY
+  return Math.max(0, XP_CANDY_PER_DAY - (st.toolDay.xpcandy || 0))
+}
+function useXpCandy() {
+  const day = dayKey(now())
+  if (!st.toolDay || st.toolDay.day !== day) st.toolDay = { day, xpcandy: 0 }
+  st.toolDay.xpcandy = (st.toolDay.xpcandy || 0) + 1
+}
+// the steps an egg needs to hatch (an Incubator halves it)
+function eggGoal() {
+  return st.egg && st.egg.inc ? Math.ceil(EGG_HATCH_STEPS / 2) : EGG_HATCH_STEPS
+}
+
+// daily and weekly goals (the purple star on the den). Targets and rewards are
+// read by the menu and the guide; a finished goal is claimed by tapping it.
+const DAILY_GOALS = [
+  { id: 'wins', text: 'Win 3 battles', stat: 'wins', target: 3, color: ORANGE, reward: { charms: 2, gold: 45 } },
+  { id: 'steps', text: 'Walk 2,000 steps', stat: 'steps', target: 2000, color: GREEN, reward: { berries: { gold: 1 }, gold: 30 } },
+  { id: 'water', text: 'Catch 1 water type', stat: 'water', target: 1, color: BLUE, reward: { charms: 1, berries: { blue: 2 }, gold: 60 } }
+]
+const WEEKLY_GOALS = [
+  { id: 'wins', text: 'Win 12 battles', stat: 'wins', target: 12, color: ORANGE, reward: { charms: 5, berries: { gold: 1 } } },
+  { id: 'steps', text: 'Walk 12,000 steps', stat: 'steps', target: 12000, color: GREEN, reward: { charms: 2, berries: { gold: 3 } } },
+  { id: 'water', text: 'Catch 5 water types', stat: 'water', target: 5, color: BLUE, reward: { charms: 4, berries: { blue: 3 } } }
+]
+// mini achievements: another shelf of completion next to the Book
+const GOAL_BADGES = [
+  { id: 'first_win', name: 'First Win', sub: 'Win 1 battle', stat: 'wins', target: 1 },
+  { id: 'battle_ace', name: 'Battle Ace', sub: 'Win 25 battles', stat: 'wins', target: 25 },
+  { id: 'first_catch', name: 'First Catch', sub: 'Catch 1 Wristling', stat: 'book', target: 1 },
+  { id: 'collector', name: 'Collector', sub: 'Catch 10 Wristlings', stat: 'book', target: 10 },
+  { id: 'bookworm', name: 'Bookworm', sub: 'Catch 25 Wristlings', stat: 'book', target: 25 },
+  { id: 'wanderer', name: 'Wanderer', sub: 'Walk 10,000 steps', stat: 'steps', target: 10000 },
+  { id: 'water_friend', name: 'Water Friend', sub: 'Catch 3 water types', stat: 'water', target: 3 },
+  { id: 'goal_getter', name: 'Goal Getter', sub: 'Claim 5 goals', stat: 'claims', target: 5 }
+]
 
 // ---------- state ----------
 let W = 390
@@ -356,16 +498,25 @@ function freshState() {
     started: false,
     mons: [],
     party: [],
+    teams: [[], [], []], // three saved parties; the active one is `party`
+    teamIdx: 0, // which saved party the Party 1 / 2 / 3 tabs have active
     nextId: 1,
     tracks: START_TRACKS,
     freeAt: 0,
     charms: START_CHARMS,
     berries: { red: 2, blue: 2, green: 2, gold: 0 },
+    gold: 0, // coins for the shop
+    bag: {}, // treats and tools: itemId -> count (berries and charms stay above)
+    shop: { day: 0, bought: {}, seenDay: 0 },
+    lureUntil: 0, // a Lure's rare boost runs until then
+    toolDay: { day: 0, xpcandy: 0 }, // XP Candy uses today
     walk: { day: 0, tracks: 0, berries: 0, charms: 0 },
     train: { day: 0, used: 0 },
-    settings: { vibBattle: true, vibCatch: true, vibOther: true },
+    settings: { vibBattle: true, vibCatch: true, vibOther: true, compassDial: true },
     sleepDay: 0,
+    restAt: 0, // last den REST: cooldown starts from here
     dream: false,
+    dreamDry: 0, // qualifying nights (7h+) without a visit, for the dream visitor's pity timer
     seen: {},
     caught: {},
     favKnown: {},
@@ -378,6 +529,16 @@ function freshState() {
     eggsWaiting: 0, // eggs won while carrying one: they start after it hatches
     milestones: [], // book rewards already given (creatures caught)
     badges: {}, // book categories completed
+    goals: {
+      day: 0, // local day the daily progress belongs to
+      week: 0, // Monday's day key the weekly progress belongs to
+      daily: { wins: 0, steps: 0, water: 0 },
+      weekly: { wins: 0, steps: 0, water: 0 },
+      claimedDaily: {},
+      claimedWeekly: {},
+      wins: 0, // lifetime battle wins (mini badges)
+      claims: 0 // lifetime claimed goals (mini badges)
+    },
     week: { key: 0, steps: 0 }, // steps this week (Monday's day key): the boss's level
     bossWon: 0, // the week the boss was beaten
     last: 0
@@ -387,6 +548,7 @@ function freshState() {
 function save() {
   lastSave = now()
   st.last = lastSave
+  syncTeams()
   let data = st
   try {
     data = Object.assign({}, st, { widget: widgetSummary() })
@@ -404,16 +566,19 @@ function save() {
 // rates too, so the widget can move hunger, healing and tracks on while the game is
 // closed without knowing the game's formulas. load() ignores it.
 function widgetSummary() {
-  const m = leadMon()
+  // an empty active party: show the first saved team that has someone in it
+  const ids = st.party.length ? st.party : (st.teams || []).find((t) => t && t.length) || []
+  const team = ids.map(monById).filter((x) => x)
+  const m = team[0]
   const evo = st.pendingEvo.map(monById).filter((x) => x)[0]
   return {
     t: now(),
     started: st.started && !!m,
     lead: m ? { sp: m.sp, name: SPECIES[m.sp].name, lv: m.lv, el: SPECIES[m.sp].el, el2: SPECIES[m.sp].el2 || null, elName: elName(SPECIES[m.sp]), elColor: ELEMENTS[SPECIES[m.sp].el].color, el2Color: SPECIES[m.sp].el2 ? ELEMENTS[SPECIES[m.sp].el2].color : 0, hp: m.hp, max: maxHp(m), ko: !!m.ko, full: m.full, joy: m.joy } : null,
-    team: partyMons().length,
+    team: team.length,
     // the other two team members, shown smaller left and right of the lead
-    mates: partyMons().slice(1).map((p) => ({ sp: p.sp, lv: p.lv, hp: p.hp, max: maxHp(p), ko: !!p.ko })),
-    resting: !partyMons().some(canFight),
+    mates: team.slice(1).map((p) => ({ sp: p.sp, lv: p.lv, hp: p.hp, max: maxHp(p), ko: !!p.ko })),
+    resting: !team.some(canFight),
     reviveAt: REVIVE_AT,
     tracks: st.tracks,
     cap: TRACK_CAP,
@@ -426,7 +591,7 @@ function widgetSummary() {
     caught: Object.keys(st.caught).length,
     total: BOOK.length,
     dream: !!st.dream,
-    eggReady: !!(st.egg && st.egg.steps >= EGG_HATCH_STEPS),
+    eggReady: !!(st.egg && st.egg.steps >= eggGoal()),
     evolve: evo ? SPECIES[evo.sp].name : '',
     fullPerHour: FULL_DECAY_PER_HOUR,
     hungryBelow: HUNGRY_BELOW,
@@ -435,23 +600,69 @@ function widgetSummary() {
   }
 }
 
+// Keep the live party (used by battles, the den and the widget) and the three
+// saved teams in step. `st.party` is always `st.teams[st.teamIdx]` while playing.
+function syncTeams() {
+  if (!Array.isArray(st.teams) || st.teams.length !== 3) st.teams = [[], [], []]
+  for (let i = 0; i < 3; i++) if (!Array.isArray(st.teams[i])) st.teams[i] = []
+  if (!(st.teamIdx >= 0 && st.teamIdx < 3)) st.teamIdx = 0
+  st.teams[st.teamIdx] = st.party
+}
+function setActiveTeam(ids) {
+  st.party = ids
+  syncTeams()
+}
+function addToActiveTeam(id) {
+  if (st.party.length >= PARTY_MAX || st.party.indexOf(id) >= 0) return false
+  st.party.push(id)
+  syncTeams()
+  return true
+}
+function removeFromTeams(id) {
+  syncTeams()
+  for (let i = 0; i < 3; i++) st.teams[i] = st.teams[i].filter((x) => x !== id)
+  st.party = st.teams[st.teamIdx]
+}
+
 function load() {
   const s = freshState()
+  let hadTeams = false
   // if reading throws, let it: build() shows the error and nothing gets saved over
   const raw = storage.getItem('wristlings', '')
   if (raw) {
     try {
       const d = JSON.parse(raw)
+      hadTeams = Array.isArray(d.teams)
       for (const k in s) if (d[k] !== undefined) s[k] = d[k]
     } catch (e) {
       console.log('WRISTLINGS could not read save: ' + e)
       storage.setItem('wristlings_broken', raw) // keep a copy before starting over
     }
   }
-  // drop anything that points at a species that no longer exists
+  // drop anything that points at a species or Wristling that no longer exists
   s.mons = s.mons.filter((m) => SPECIES[m.sp])
-  s.party = s.party.filter((id) => s.mons.some((m) => m.id === id))
-  if (s.started && !s.party.length && s.mons.length) s.party = [s.mons[0].id]
+  const alive = {}
+  for (const m of s.mons) alive[m.id] = true
+  const clean = (ids) => {
+    const out = []
+    if (Array.isArray(ids)) {
+      for (const id of ids) if (alive[id] && out.indexOf(id) < 0 && out.length < PARTY_MAX) out.push(id)
+    }
+    return out
+  }
+  if (hadTeams) {
+    const t = Array.isArray(s.teams) ? s.teams : []
+    s.teams = [clean(t[0]), clean(t[1]), clean(t[2])]
+    s.teamIdx = clamp(Math.floor(Number(s.teamIdx) || 0), 0, 2)
+    s.party = s.teams[s.teamIdx]
+  } else {
+    // older saves have one party: it becomes Party 1, Party 2 / 3 start empty
+    s.party = clean(s.party)
+    if (s.started && !s.party.length && s.mons.length) s.party = [s.mons[0].id]
+    s.teams = [s.party.slice(), [], []]
+    s.teamIdx = 0
+    s.party = s.teams[0]
+  }
   return s
 }
 
@@ -473,9 +684,11 @@ function readSteps() {
 }
 
 function updateSteps() {
+  const t = now()
+  const g = syncGoals(t)
   stepsToday = readSteps()
   if (stepsToday < 0) return
-  const day = dayKey(now())
+  const day = dayKey(t)
   if (st.walk.day !== day) st.walk = { day, tracks: 0, berries: 0, charms: 0 }
   // steps counted by the game (a legend), the walking streak, and the lead's own steps
   const life = st.life
@@ -492,10 +705,14 @@ function updateSteps() {
     queueEvolution(lead)
   }
   // the weekly boss grows with this week's steps; a carried egg moves on with every step
-  const wk = weekKey(now())
+  const wk = weekKey(t)
   if (st.week.key !== wk) st.week = { key: wk, steps: 0 }
   st.week.steps += delta
-  if (st.egg) st.egg.steps = Math.min(EGG_HATCH_STEPS, st.egg.steps + delta)
+  if (g && delta) {
+    g.daily.steps += delta
+    g.weekly.steps += delta
+  }
+  if (st.egg) st.egg.steps = Math.min(eggGoal(), st.egg.steps + delta)
   if (st.started && !st.egg && st.eggDay !== day && stepsToday >= EGG_FIND_STEPS) {
     st.eggDay = day
     giveEgg()
@@ -577,21 +794,14 @@ function checkSleep() {
     const info = sl.getInfo()
     if (!info || !info.totalTime) return // no sleep data (yet): try again later
     st.sleepDay = day
-    let rem = 0
-    try {
-      const K = sl.getStageConstantObj()
-      for (const s of sl.getStage() || []) if (s.model === K.REM_STAGE) rem += Math.max(0, s.stop - s.start)
-    } catch (e) {
-      rem = 0
-    }
-    applySleep(info.totalTime, rem)
+    applySleep(info.totalTime)
   } catch (e) {
     console.log('WRISTLINGS no sleep data: ' + e)
   }
 }
 
-// a night's sleep (minutes asleep, minutes of REM): heals the team, maybe a dream visitor
-function applySleep(total, rem) {
+// a night's sleep (minutes asleep): heals the team, maybe a dream visitor
+function applySleep(total) {
   const hours = Math.floor(total / 60) + 'h ' + (total % 60) + 'm'
   const good = total >= GOOD_SLEEP_MIN
   for (const m of st.mons) {
@@ -599,9 +809,15 @@ function applySleep(total, rem) {
     m.joy = clamp(m.joy + (good ? 10 : 3), 0, 100)
   }
   let text = good ? 'You slept ' + hours + '. Your whole team is fully rested and happier!' : 'You slept ' + hours + '. Your team got a little rest.'
-  if (rem >= 30 && Math.random() < Math.min(0.85, rem / 100)) {
-    st.dream = true
-    text += ' Something drifted in from your dreams...'
+  // only a full night's sleep (7h+) can bring the dream visitor; a dry streak
+  // raises the odds until it is guaranteed after DREAM_PITY_NIGHTS misses
+  if (total >= DREAM_SLEEP_MIN && !st.dream) {
+    const dry = (st.dreamDry || 0) + 1
+    if (dry > DREAM_PITY_NIGHTS || Math.random() < DREAM_CHANCE) {
+      st.dream = true
+      st.dreamDry = 0
+      text += ' Something drifted in from your dreams...'
+    } else st.dreamDry = dry
   }
   const lead = leadMon()
   notices.push({ title: 'GOOD MORNING', text, img: lead ? 'mon/' + lead.sp + '.png' : '' })
@@ -982,6 +1198,41 @@ function mkArtC(y, key) {
 // about 1.28 x the size tall; we assume a bit wider (word wrapping wastes space).
 const CHAR_W = 0.58
 const LINE_H = 1.32
+// the real width of one line of text (the engine measures it; else an estimate)
+function textW(text, size) {
+  try {
+    const r = getTextLayout(String(text), { text_size: size, text_width: 1000, wrapped: 0 })
+    if (r && typeof r.width === 'number' && r.width > 0) return r.width
+  } catch (e) {
+    // fall through to the estimate
+  }
+  return String(text).length * size * 0.62
+}
+// the biggest size at which a one-line name fits in w
+function nameSize(text, w, max, min) {
+  for (let size = max; size > min; size--) if (textW(text, size) <= w) return size
+  return min
+}
+// one name size for every battle: the biggest at which the longest species name still
+// fits its panel (two-element names have the narrower box), so no name looks odd
+let battleNameSizeCache = 0
+function battleNameSize() {
+  if (!battleNameSizeCache) {
+    // only the longest few names can decide it: measuring every species is slow
+    const longest = Object.keys(SPECIES).map((id) => SPECIES[id]).sort((a, b) => b.name.length - a.name.length).slice(0, 6)
+    let size = 22
+    for (const sp of longest) size = Math.min(size, nameSize(sp.name, sp.el2 ? 94 : 104, 22, 11))
+    battleNameSizeCache = size
+  }
+  return battleNameSizeCache
+}
+// put a name in its box at the biggest size that fits (the shadow follows)
+function fitName(o, text, x, w, max, min) {
+  const size = nameSize(text, w, max, min)
+  setTextStyle(o, { x, w, text_size: size })
+  if (o.sh) setTextStyle(o.sh, { x: x + 1, w, text_size: size })
+  setText(o, text)
+}
 function fitSize(text, w, h, max, min) {
   for (let size = max; size > min; size--) {
     const perLine = Math.max(1, Math.floor(w / (size * CHAR_W)))
@@ -1122,6 +1373,31 @@ function gotoBack(name, arg) {
 }
 
 // Builds a screen without deleting the current one, so two screens can slide.
+function makeTouchLayer() {
+  const touch = createWidget(widget.TEXT, { x: 0, y: 0, w: W, h: H, text: '', text_size: 10, color: BG })
+  screen.touch = touch
+  touch.addEventListener(event.CLICK_DOWN, (e) => onDown(e))
+  try {
+    touch.addEventListener(event.CLICK_UP, (e) => onUp(e))
+  } catch (e) {
+    // no finger-lift events: taps fire on touch-down after a short wait
+  }
+  try {
+    touch.addEventListener(event.MOVE, (e) => onMove(e))
+  } catch (e) {
+    // no drag events: guide still scrolls with swipes
+  }
+  return touch
+}
+// widgets made after the screen was built sit above its touch layer: make a fresh
+// touch layer on top again so taps still reach it
+function raiseTouchLayer() {
+  const old = screen.touch
+  const i = screen.ws.indexOf(old)
+  if (i >= 0) screen.ws.splice(i, 1)
+  clearWidgets([old])
+  screen.ws.push(makeTouchLayer())
+}
 function buildScreen(name, arg, offset, axis) {
   screen = { name, ws: [], poss: [], taps: [], ui: {}, arg, instant: false, enterDir: 0, enterAxis: 'x' }
   // one full-screen picture instead of a fill + shapes: cheap to draw
@@ -1136,19 +1412,7 @@ function buildScreen(name, arg, offset, axis) {
   setVisible(screen.ui.toast, false)
   screen.toastUntil = 0
   // touch layer stays put so taps always use screen coordinates
-  const touch = createWidget(widget.TEXT, { x: 0, y: 0, w: W, h: H, text: '', text_size: 10, color: BG })
-  screen.ws.push(touch)
-  touch.addEventListener(event.CLICK_DOWN, (e) => onDown(e))
-  try {
-    touch.addEventListener(event.CLICK_UP, (e) => onUp(e))
-  } catch (e) {
-    // no finger-lift events: taps fire on touch-down after a short wait
-  }
-  try {
-    touch.addEventListener(event.MOVE, (e) => onMove(e))
-  } catch (e) {
-    // no drag events: guide still scrolls with swipes
-  }
+  screen.ws.push(makeTouchLayer())
   if (offset) {
     if (axis === 'y') moveLayer(screen, 0, offset)
     else moveLayer(screen, offset, 0)
@@ -1189,6 +1453,12 @@ function toast(msg, color) {
 
 // where to go "home": evolutions first, then notices, then the den
 function home() {
+  // An empty active party has no lead to show in the den: stay on TEAM,
+  // where the empty slots offer + to add one.
+  if (!st.party.length) {
+    goto('team', undefined)
+    return
+  }
   checkBook()
   // JOY or PAI may have caught up since the last level-up
   for (const m of st.mons) queueEvolution(m)
@@ -1225,13 +1495,14 @@ function buildStarter() {
     })
     return card
   })
-  u.pick = mkTextS(30, 290, W - 60, 60, 18, LILAC, align.CENTER_H, 'Walk to find wild Wristlings. Sleep well to heal them. Feed them berries.')
+  u.pick = mkTextS(30, 290, W - 60, 60, 18, LILAC, align.CENTER_H, 'Walk to find wild Wristlings. REST on the den heals them. Feed them berries.')
   u.go = mkArtButton(55, 354, 'btn_choose', () => {
     const m = newMon(STARTERS[u.sel], STARTER_LV)
     m.full = 80
     m.joy = 60
     st.mons.push(m)
-    st.party = [m.id]
+    st.teamIdx = 0
+    setActiveTeam([m.id])
     st.seen[m.sp] = true
     st.caught[m.sp] = true
     st.started = true
@@ -1245,19 +1516,26 @@ function buildStarter() {
 // ---------- den (home) ----------
 function buildDen() {
   const u = screen.ui
+  u.resting = false
   updateSteps()
   updateHeart()
   lastHeart = now()
-  // top: tracks and charms in two chips
-  mkArt(63, 8, 'pnl_chip')
-  mkArt(71, 12, 'ico_paw')
-  u.tracks = mkTextS(103, 8, 80, 36, 20, GOLD, align.LEFT, '')
-  mkArt(203, 8, 'pnl_chip')
-  mkArt(211, 12, 'ico_charm')
-  u.charms = mkTextS(243, 8, 80, 36, 20, 0x8fe6ff, align.LEFT, '')
-  u.walk = mkTextS(2, 46, W - 4, 20, 13, WHITE, align.CENTER_H, '')
-  // compass on the right: each picture has its direction name under the dial
-  u.compass = mkArt(280, 66, 'ico_compass_off')
+  // top: purple goal star, two small centered chips, gold shop button
+  u.goalsBtn = mkArtButton(46, 8, 'btn_goals', () => goto('goals', 0, 1), { badge: true })
+  mkArt(87, 10, 'pnl_chip_s')
+  mkArt(93, 12, 'ico_paw')
+  u.tracks = mkTextS(125, 10, 62, 32, 18, GOLD, align.LEFT, '')
+  mkArt(199, 10, 'pnl_chip_s')
+  mkArt(205, 12, 'ico_charm')
+  u.charms = mkTextS(237, 10, 62, 32, 18, 0x8fe6ff, align.LEFT, '')
+  u.shopBtn = mkArtButton(310, 8, 'btn_shop', () => goto('shop', { tab: 'shop' }, 1), { badge: true })
+  u.walk = mkTextS(2, 44, W - 4, 34, 13, WHITE, align.CENTER_H, '')
+  // compass on the right: shown when SETTINGS > Compass dial is on (the default);
+  // the red needle points the way you face, the hint sits under the dial
+  u.compass = mkArt(285, 80, 'ico_compass_off')
+  u.compassMsg = mkTextS(258, 158, 132, 34, 13, WHITE, align.CENTER_H, '')
+  setVisible(u.compass, false)
+  setVisible(u.compassMsg, false)
   // the egg you carry, left of your lead: it fills up as you walk, tap it to check or hatch
   u.egg = mkArt(26, 104, 'ico_egg')
   u.eggTxt = mkText(14, 156, 68, 20, 14, LILAC, align.CENTER_H, '')
@@ -1282,14 +1560,27 @@ function buildDen() {
   u.food = row(258, 'FOOD', ORANGE)
   u.joy = row(278, 'JOY', PINK)
   u.status = mkTextS(24, 284, W - 48, 34, 15, DIM, align.CENTER_H, '')
+  // Zzz floating over the lead during the short REST nap
+  u.restZzz = [[214, 118, 0, 16, 'z'], [228, 98, 220, 20, 'Z'], [240, 74, 440, 24, 'Z']].map(([x, y, delay, size, txt]) => {
+    const w = mkTextS(x, y, 36, size + 8, size, delay === 0 ? LILAC : delay === 220 ? WHITE : GOLD, align.LEFT, txt)
+    setVisible(w, false)
+    return { w, x0: x, y0: y, delay }
+  })
   u.explore = mkArtButton(45, 316, 'btn_explore', explore, { badge: true })
+  // a Lure's remaining time sits on the lower right of EXPLORE while it works
+  // (clear of the tracks badge in the top right corner)
+  u.lureBg = mkRect(266, 347, 96, 22, 0x2a2350, 11)
+  u.lureTxt = mkTextS(266, 347, 96, 22, 12, GOLD, align.CENTER_H, '')
+  setVisible(u.lureBg, false)
+  setVisible(u.lureTxt, false)
   const bx = [34, 116, 198, 280]
-  mkArtButton(bx[0], 378, 'btn_feed', () => goto('feed', { id: leadMon().id, back: 'den' }, 1))
-  mkArtButton(bx[1], 378, 'btn_team', () => goto('team', 0, 1))
+  u.rest = mkArtButton(bx[0], 378, 'btn_rest', rest)
+  u.rest.offFn = () => restWaitToast()
+  mkArtButton(bx[1], 378, 'btn_team', () => goto('team', undefined, 1))
   mkArtButton(bx[2], 378, 'btn_book', () => goto('book', 0, 1))
   u.train = mkArtButton(bx[3], 378, 'btn_train', train, { badge: true })
   u.train.offFn = () => toast(activeMinutes < 0 ? 'No heart rate data' : 'Get your pulse up: active minutes = XP', PINK)
-  mkText(34, 430, W - 68, 18, 13, DIM, align.CENTER_H, 'left: GUIDE   right: BOSS   up: SETTINGS')
+  mkText(34, 430, W - 68, 18, 13, DIM, align.CENTER_H, 'left: BAG   right: BOSS   up: SETTINGS')
   updateDen()
 }
 
@@ -1297,8 +1588,12 @@ function updateDen() {
   const u = screen.ui
   const m = leadMon()
   const s = SPECIES[m.sp]
+  syncGoals()
   setText(u.tracks, st.tracks + '/' + TRACK_CAP)
   setText(u.charms, String(st.charms))
+  setBadge(u.goalsBtn, claimableGoals())
+  const shop = syncShop()
+  setBadge(u.shopBtn, shop.seenDay !== dayKey(now()) || (st.gold || 0) >= SHOP_CHEAPEST ? 1 : 0)
   if (stepsToday < 0) {
     setText(u.walk, 'no step counter: free track every 2 hours')
   } else {
@@ -1307,7 +1602,7 @@ function updateDen() {
     const nextCharm = stepsToNextCharm()
     const trackTxt = st.tracks >= TRACK_CAP ? 'tracks full' : 'track in ' + fmt(nextTrack)
     const eggTxt = st.egg
-      ? (st.egg.steps >= EGG_HATCH_STEPS ? 'egg ready' : 'egg in ' + fmt(Math.max(0, EGG_HATCH_STEPS - st.egg.steps)))
+      ? (st.egg.steps >= eggGoal() ? 'egg ready' : 'egg in ' + fmt(Math.max(0, eggGoal() - st.egg.steps)))
       : (st.eggDay !== dayKey(now()) ? 'egg in ' + fmt(Math.max(0, EGG_FIND_STEPS - stepsToday)) : '')
     setText(u.walk, trackTxt + (eggTxt ? '  ·  ' + eggTxt : '') + '  ·  charm in ' + fmt(nextCharm) + '  ·  berry in ' + fmt(nextBerry))
   }
@@ -1321,12 +1616,12 @@ function updateDen() {
   setBar(u.joy.bar, m.joy / 100)
   setText(u.joy.val, Math.round(m.joy) + '')
   const egg = !!st.egg
-  const eggReady = egg && st.egg.steps >= EGG_HATCH_STEPS
+  const eggReady = egg && st.egg.steps >= eggGoal()
   setVisible(u.egg, egg)
   setVisible(u.eggTxt, egg)
   if (egg) {
     setSrc(u.egg, artSrc(eggReady ? 'ico_egg_ready' : 'ico_egg'))
-    const left = Math.max(0, EGG_HATCH_STEPS - st.egg.steps)
+    const left = Math.max(0, eggGoal() - st.egg.steps)
     setText(u.eggTxt, eggReady ? 'TAP!' : fmt(left))
     setTextColor(u.eggTxt, eggReady ? GOLD : LILAC)
   }
@@ -1394,17 +1689,98 @@ function updateDen() {
     status = up
     sc = GOLD
   }
-  // dream / egg / resting / hungry / needs-JOY keep the status line over compass hints
-  u.statusMsg = status
-  u.statusColor = sc
-  u.statusLocked = keep || m.full < HUNGRY_BELOW || (canEvolve(m) && m.joy < EVOLVE_JOY)
+  // the short REST nap keeps the status line over the usual message
+  if (u.resting) {
+    status = 'Resting... Zzz'
+    sc = LILAC
+    keep = true
+  }
+  setText(u.status, status)
+  setTextColor(u.status, sc)
   updateFacing()
   if (st.dream) setArtButton(u.explore, true, 'btn_dream')
   else setArtButton(u.explore, true, st.tracks > 0 ? 'btn_explore' : 'btn_notracks')
   setBadge(u.explore, st.dream ? 0 : st.tracks)
+  const lureOn = lureActive()
+  setVisible(u.lureBg, lureOn)
+  setVisible(u.lureTxt, lureOn)
+  if (lureOn) setText(u.lureTxt, 'LURE ' + Math.max(1, Math.ceil((st.lureUntil - now()) / 60000)) + 'm')
   const tm = trainMinutes()
   setArtButton(u.train, tm > 0)
   setBadge(u.train, tm)
+  setArtButton(u.rest, !u.resting && now() >= restReadyAt())
+}
+
+// ---------- den: free REST (50% party heal after a short nap) ----------
+function restReadyAt() {
+  return (st.restAt || 0) + REST_COOLDOWN_MS
+}
+function needsRest() {
+  return partyMons().some((m) => m.hp < maxHp(m) - 0.01 || m.ko)
+}
+function restWaitText() {
+  const sec = Math.max(1, Math.ceil((restReadyAt() - now()) / 1000))
+  if (sec < 60) return sec + 's'
+  const mins = Math.ceil(sec / 60)
+  const h = Math.floor(mins / 60)
+  const m = mins % 60
+  return h ? h + 'h' + (m ? ' ' + m + 'm' : '') : m + 'm'
+}
+function restWaitToast() {
+  toast('REST ready in ' + restWaitText(), LILAC)
+}
+function rest() {
+  const u = screen.ui
+  if (!u || u.resting) return
+  if (now() < restReadyAt()) return restWaitToast()
+  if (!needsRest()) return toast('Your team is already at full HP!', GREEN)
+  for (const m of partyMons()) {
+    const mx = maxHp(m)
+    m.hp = Math.min(mx, m.hp + Math.ceil(mx * DEN_REST_HEAL))
+    if (m.ko && m.hp >= mx * REVIVE_AT) m.ko = false
+  }
+  st.restAt = now()
+  save()
+  u.resting = true
+  u.restT0 = now()
+  u.restZzz.forEach((z) => setVisible(z.w, false))
+  setArtButton(u.rest, false)
+  setText(u.status, 'Resting... Zzz')
+  setTextColor(u.status, LILAC)
+  updateFacing()
+}
+
+function finishRest() {
+  const u = screen.ui
+  if (!u || !u.resting) return
+  u.resting = false
+  u.restZzz.forEach((z) => setVisible(z.w, false))
+  buzz('light', 'other')
+  updateDen()
+  toast('Rested! Party healed ' + pct(DEN_REST_HEAL) + ' HP', GREEN)
+}
+
+function tickRest(t) {
+  const u = screen.ui
+  if (!u || !u.rest) return
+  if (u.resting) {
+    const ms = t - u.restT0
+    for (const z of u.restZzz) {
+      const local = ms - z.delay
+      if (local < 0) {
+        setVisible(z.w, false)
+        continue
+      }
+      const p = Math.min(1, local / 1100)
+      setVisible(z.w, true)
+      setPos(z.w, z.x0 + p * 5, z.y0 - p * 18)
+    }
+    if (ms >= REST_ANIM_MS) finishRest()
+    return
+  }
+  // the button wakes up again the moment the cooldown ends
+  const ready = t >= restReadyAt()
+  if (u.rest.on !== ready) setArtButton(u.rest, ready)
 }
 
 // ---------- den: the lead breathes ----------
@@ -1424,7 +1800,11 @@ function denIdle(t) {
   if (!u.img || !u.shadow) return
   const m = leadMon()
   let dy = 0
-  if (canFight(m)) {
+  if (u.resting) {
+    // sleepy breathing: sink a little and bob slowly
+    const period = 1800
+    dy += 3 + 1.5 * (0.5 - 0.5 * Math.cos((2 * Math.PI * (t % period)) / period))
+  } else if (canFight(m)) {
     const hungry = m.full < HUNGRY_BELOW
     const period = hungry ? BOB_HUNGRY_MS : m.joy >= HAPPY_FROM ? BOB_HAPPY_MS : BOB_MS
     const amp = hungry ? BOB_PX / 2 : BOB_PX
@@ -1450,35 +1830,21 @@ function compassLine() {
   return ['', WHITE]
 }
 
-// the compass on the den, refreshed often
+// the compass on the den, refreshed often (shown when SETTINGS > Compass dial is on)
 function updateFacing() {
   const u = screen.ui
   if (!u.compass) return
-  // no compass on this watch: show nothing
-  setVisible(u.compass, !!compass)
   const h = heading()
   trackHeading(h, now())
-  // each picture is the direction the watch is facing (its name is under the dial)
-  const idx = h < 0 ? -1 : dirIndex(h)
-  setSrc(u.compass, artSrc(idx < 0 ? 'ico_compass_off' : 'ico_compass_' + idx))
-  let line = ''
-  let color = WHITE
-  if (compass) {
-    if (idx < 0) line = 'Compass needs calibrating'
-    else {
-      const cl = compassLine()
-      line = cl[0]
-      color = cl[1]
-    }
-  }
-  // compass hints borrow the status line, unless an important status is showing
-  if (line && !u.statusLocked) {
-    setText(u.status, line)
-    setTextColor(u.status, color)
-  } else {
-    setText(u.status, u.statusMsg || '')
-    setTextColor(u.status, u.statusColor === undefined ? DIM : u.statusColor)
-  }
+  const show = !!(compass && st.settings.compassDial !== false)
+  setVisible(u.compass, show)
+  setVisible(u.compassMsg, show)
+  if (!show) return
+  setSrc(u.compass, artSrc(h < 0 ? 'ico_compass_off' : 'ico_compass_' + dirIndex(h)))
+  // the facing direction is in the dial already, so the line under it is just the hint
+  const [line, color] = h < 0 ? ['calibrate', 0x8fe6ff] : compassLine()
+  setText(u.compassMsg, line)
+  setTextColor(u.compassMsg, color)
 }
 
 function explore() {
@@ -1504,7 +1870,8 @@ function rollWild() {
   // legends (one per player), then the rare ones (see RARE_* in the balance section)
   const legend = legendReady()
   if (legend && Math.random() < LEGEND_CHANCE) return enemyMon(legend, clamp(lead.lv + 1, 10, MAX_LV))
-  for (const r of RARES) if (r.when() && Math.random() < r.chance) return enemyMon(r.id, clamp(lead.lv, 6, MAX_LV))
+  const lucky = lureActive() ? LURE_RARE_MULT : 1
+  for (const r of RARES) if (r.when() && Math.random() < Math.min(1, r.chance * lucky)) return enemyMon(r.id, clamp(lead.lv, 6, MAX_LV))
   const ok = (id) => {
     const s = SPECIES[id]
     if (s.rare || (!night && s.time === 'night') || (s.cond && !condMet(s.cond))) return false
@@ -1562,7 +1929,7 @@ function eggPool() {
   return BOOK.filter((id) => !PRE[id] && !SPECIES[id].rare && CALENDAR.indexOf(SPECIES[id].cond) < 0)
 }
 function hatchEgg() {
-  if (!st.egg || st.egg.steps < EGG_HATCH_STEPS) return
+  if (!st.egg || st.egg.steps < eggGoal()) return
   const pool = eggPool()
   const fresh = pool.filter((id) => !st.caught[id])
   const sp = fresh.length && Math.random() < EGG_NEW_CHANCE ? pick(fresh) : pick(pool)
@@ -1574,10 +1941,7 @@ function hatchEgg() {
   st.caught[sp] = true
   st.seen[sp] = true
   let where = 'It is waiting in your team list.'
-  if (st.party.length < PARTY_MAX) {
-    st.party.push(m.id)
-    where = 'It joined your party!'
-  }
+  if (addToActiveTeam(m.id)) where = 'It joined your party!'
   st.egg = null
   if (st.eggsWaiting > 0) {
     st.eggsWaiting--
@@ -1589,8 +1953,8 @@ function hatchEgg() {
 }
 function eggTap() {
   if (!st.egg) return toast('Walk ' + fmt(EGG_FIND_STEPS) + ' steps in a day to find an egg', GOLD)
-  if (st.egg.steps >= EGG_HATCH_STEPS) return hatchEgg()
-  toast(fmt(EGG_HATCH_STEPS - st.egg.steps) + ' more steps to hatch' + (st.eggsWaiting ? ' (+' + st.eggsWaiting + ' waiting)' : ''), GOLD)
+  if (st.egg.steps >= eggGoal()) return hatchEgg()
+  toast(fmt(eggGoal() - st.egg.steps) + ' more steps to hatch' + (st.eggsWaiting ? ' (+' + st.eggsWaiting + ' waiting)' : ''), GOLD)
 }
 
 // ---------- book rewards ----------
@@ -1640,6 +2004,95 @@ function checkBook() {
   }
 }
 
+// ---------- daily goals, weekly goals & mini badges ----------
+// Roll the daily and weekly counters when midnight or Monday passes. Safe to call
+// often: every read goes through here first.
+function syncGoals(t) {
+  if (!st) return null
+  if (!st.goals) st.goals = freshState().goals
+  const g = st.goals
+  if (!g.daily) g.daily = { wins: 0, steps: 0, water: 0 }
+  if (!g.weekly) g.weekly = { wins: 0, steps: 0, water: 0 }
+  if (!g.claimedDaily) g.claimedDaily = {}
+  if (!g.claimedWeekly) g.claimedWeekly = {}
+  if (g.wins === undefined) g.wins = 0
+  if (g.claims === undefined) g.claims = 0
+  const when = t || now()
+  const day = dayKey(when)
+  const wk = weekKey(when)
+  if (g.day !== day) {
+    g.day = day
+    g.daily = { wins: 0, steps: 0, water: 0 }
+    g.claimedDaily = {}
+  }
+  if (g.week !== wk) {
+    g.week = wk
+    g.weekly = { wins: 0, steps: 0, water: 0 }
+    g.claimedWeekly = {}
+  }
+  return g
+}
+function goalList(weekly) {
+  return weekly ? WEEKLY_GOALS : DAILY_GOALS
+}
+function goalProgress(g, weekly, goal) {
+  const p = weekly ? g.weekly : g.daily
+  return Math.min(goal.target, p[goal.stat] || 0)
+}
+function goalClaimed(g, weekly, goal) {
+  const c = weekly ? g.claimedWeekly : g.claimedDaily
+  return !!c[goal.id]
+}
+function goalReady(g, weekly, goal) {
+  return goalProgress(g, weekly, goal) >= goal.target && !goalClaimed(g, weekly, goal)
+}
+function claimableGoals() {
+  const g = syncGoals()
+  if (!g) return 0
+  let n = 0
+  for (const weekly of [false, true]) for (const goal of goalList(weekly)) if (goalReady(g, weekly, goal)) n++
+  return n
+}
+function goalRewardText(reward) {
+  const parts = []
+  if (reward.charms) parts.push(reward.charms + ' charm' + (reward.charms === 1 ? '' : 's'))
+  for (const b of BERRIES) {
+    const n = reward.berries && reward.berries[b.id]
+    if (n) parts.push(n + ' ' + (n === 1 ? b.name : b.name.replace(/y$/, 'ies')))
+  }
+  if (reward.gold) parts.push(reward.gold + ' gold')
+  return parts.join(' + ')
+}
+function claimGoal(weekly, goal) {
+  const g = syncGoals()
+  if (goalClaimed(g, weekly, goal)) return
+  if (goalProgress(g, weekly, goal) < goal.target) return toast('Goal not finished yet', LILAC)
+  const claimed = weekly ? g.claimedWeekly : g.claimedDaily
+  claimed[goal.id] = true
+  g.claims++
+  const r = goal.reward
+  if (r.charms) st.charms += r.charms
+  if (r.berries) for (const b in r.berries) st.berries[b] += r.berries[b]
+  if (r.gold) addGold(r.gold)
+  save()
+  buzz('mid', 'other')
+  goto('goals', screen.page)
+  toast('+' + goalRewardText(r) + '!', GOLD)
+}
+function waterTypesCaught() {
+  let n = 0
+  for (const id in st.caught) if (st.caught[id] && SPECIES[id] && elementsOf(SPECIES[id]).indexOf('water') >= 0) n++
+  return n
+}
+function goalBadgeValue(g, b) {
+  if (b.stat === 'wins') return g.wins || 0
+  if (b.stat === 'claims') return g.claims || 0
+  if (b.stat === 'steps') return st.life.steps || 0
+  if (b.stat === 'book') return BOOK.filter((id) => st.caught[id]).length
+  if (b.stat === 'water') return waterTypesCaught()
+  return 0
+}
+
 // ---------- the weekly boss ----------
 // Monday's day key: the week the boss belongs to
 function weekKey(t) {
@@ -1657,7 +2110,11 @@ function bossNow() {
   return { sp: pool[(Math.floor(wk / 7) * 31) % pool.length], lv: clamp(BOSS_MIN_LV + Math.floor(steps / BOSS_STEPS_PER_LV), BOSS_MIN_LV, BOSS_MAX_LV), won: st.bossWon === wk }
 }
 function bossReward(lv) {
-  return { charms: 2 + Math.floor(lv / 8), gold: lv >= 24 ? 2 : 1, egg: lv >= BOSS_EGG_LV }
+  return { charms: 2 + Math.floor(lv / 8), gold: lv >= 24 ? 2 : 1, egg: lv >= BOSS_EGG_LV, coins: BOSS_GOLD }
+}
+// the boss's reward line, distinct from the pickups (gold berries vs gold coins)
+function bossRewardText(r) {
+  return rewardText(r.charms, r.gold, r.egg) + ' + ' + r.coins + ' gold'
 }
 function fightBoss() {
   const b = bossNow()
@@ -1686,7 +2143,7 @@ function buildBoss() {
   mkText(bX + (elementsOf(bs).length > 1 ? 26 : 13), 234, bW - (elementsOf(bs).length > 1 ? 26 : 13), 20, 14, ELEMENTS[bs.el].color, align.LEFT, bName)
   const text = b.won
     ? 'Beaten this week!\n' + reset + '.'
-    : 'It gains a level for every ' + fmt(BOSS_STEPS_PER_LV) + ' steps you walk this week. Win: ' + rewardText(r.charms, r.gold, r.egg) + '.\n' + reset + '.'
+    : 'It gains a level for every ' + fmt(BOSS_STEPS_PER_LV) + ' steps you walk this week. Win: ' + bossRewardText(r) + '.\n' + reset + '.'
   mkTextS(34, 256, W - 68, 58, fitSize(text, W - 68, 58, 16, 12), b.won ? GREEN : LILAC, align.CENTER_H, text)
   mkArtButton(45, 316, b.won ? 'btn_fight_off' : 'btn_fight', fightBoss)
   mkArtButton(95, 380, 'btn_back', () => home())
@@ -2014,8 +2471,10 @@ function buildBattle() {
   // enemy panel
   mkArt(26, 32, 'pnl_info')
   drawElDots(40, 46, es, 10)
-  mkTextS(es.el2 ? 66 : 56, 36, es.el2 ? 82 : 92, 30, 22, WHITE, align.LEFT, es.name)
-  mkText(150, 36, 62, 30, 18, LILAC, align.RIGHT, 'Lv ' + e.lv)
+  const enX = es.el2 ? 66 : 56
+  const enW = 160 - enX
+  mkTextS(enX, 36, enW, 30, battleNameSize(), WHITE, align.LEFT, es.name)
+  mkText(164, 36, 48, 30, 16, LILAC, align.RIGHT, 'Lv ' + e.lv)
   u.eBar = mkBar(40, 70, 168, 12, GREEN)
   mkText(40, 86, 168, 20, 14, ELEMENTS[es.el].color, align.LEFT, elName(es))
   u.eHint = mkText(40, 86, 168, 20, 14, DIM, align.RIGHT, 'tap: stats')
@@ -2033,7 +2492,7 @@ function buildBattle() {
   u.pDots = [mkRect(186, 190, 10, 10, WHITE, 5), mkRect(199, 190, 10, 10, WHITE, 5)]
   setVisible(u.pDots[1], false)
   u.pName = mkTextS(214, 180, 84, 30, 22, WHITE, align.LEFT, '')
-  u.pLv = mkText(296, 180, 62, 30, 18, LILAC, align.RIGHT, '')
+  u.pLv = mkText(312, 180, 46, 30, 16, LILAC, align.RIGHT, '')
   u.pBar = mkBar(186, 216, 168, 12, GREEN)
   u.pHp = mkText(186, 230, 168, 22, 16, LILAC, align.RIGHT, '')
   // who moves first this turn (from both speeds; GUARD always goes first)
@@ -2086,8 +2545,8 @@ function refreshPlayer() {
   const m = shownMon()
   const s = SPECIES[m.sp]
   setElDots(u.pDots, s)
-  setTextStyle(u.pName, { x: elementsOf(s).length > 1 ? 214 : 202, w: elementsOf(s).length > 1 ? 84 : 96 })
-  setText(u.pName, s.name)
+  const pnX = elementsOf(s).length > 1 ? 214 : 202
+  fitName(u.pName, s.name, pnX, 308 - pnX, battleNameSize(), battleNameSize())
   setText(u.pLv, 'Lv ' + m.lv)
   const mvs = movesOf(m)
   const es = SPECIES[B.enemy.sp]
@@ -2365,6 +2824,7 @@ function buildSwapOverlay() {
   for (let i = 0; i < PARTY_MAX - 1; i++) {
     const y = 92 + i * 96
     const row = { y }
+    const first = o.ws.length
     add(mkArt(32, y, 'pnl_row'))
     row.img = add(mkImg(40, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
     row.dots = [add(mkRect(252, y + 44, 10, 10, WHITE, 5)), add(mkRect(265, y + 44, 10, 10, WHITE, 5))]
@@ -2374,6 +2834,7 @@ function buildSwapOverlay() {
     add(row.bar.bg)
     add(row.bar.fill)
     row.hp = add(mkText(280, y + 36, 74, 26, 15, LILAC, align.RIGHT, ''))
+    row.ws = o.ws.slice(first)
     o.rows.push(row)
   }
   add(mkText(40, 336, W - 80, 30, 16, DIM, align.CENTER_H, 'tap a Wristling  ·  outside to cancel'))
@@ -2389,8 +2850,6 @@ function openSwap() {
     if (m && canFight(m)) choices.push(i)
   }
   if (!choices.length) return
-  // only one option: don't waste a tap on a menu
-  if (choices.length === 1) return act('swap', choices[0])
   const o = screen.ui.swapMenu
   o.choices = choices
   // show first, then fill in: a hidden widget may not redraw its new content
@@ -2408,6 +2867,8 @@ function openSwap() {
     setBar(r.bar, m.hp / mx, hpColor(m.hp / mx))
     setText(r.hp, hpShown(m.hp) + '/' + mx)
   })
+  // rows nobody fills (only one other Wristling can fight) stay hidden
+  for (let i = choices.length; i < o.rows.length; i++) o.rows[i].ws.forEach((w) => setVisible(w, false))
 }
 
 function closeSwap() {
@@ -2673,6 +3134,12 @@ function doMoveOnly(side, mvId) {
 function enemyFainted() {
   const e = B.enemy
   B.over = true
+  const g = syncGoals()
+  if (g) {
+    g.wins++
+    g.daily.wins++
+    g.weekly.wins++
+  }
   say((e.boss ? 'The boss ' : 'Wild ') + SPECIES[e.sp].name + (e.boss ? ' is beaten!' : ' is worn out!'), () => {
     B.fx.e.drop = now()
     buzz('mid', 'battle')
@@ -2689,10 +3156,16 @@ function enemyFainted() {
     st.bossWon = weekKey(now())
     st.charms += r.charms
     st.berries.gold += r.gold
+    addGold(r.coins)
     if (r.egg) giveEgg()
     if (r.charms) drops.push('+' + r.charms + ' charm' + (r.charms > 1 ? 's' : ''))
-    if (r.gold) drops.push('+' + r.gold + ' gold')
+    if (r.gold) drops.push('+' + r.gold + ' gold berries')
+    if (r.coins) drops.push('+' + r.coins + ' gold')
     if (r.egg) drops.push('+egg')
+  } else {
+    const coins = randInt(WIN_GOLD_MIN, WIN_GOLD_MAX)
+    addGold(coins)
+    drops.push('+' + coins + ' gold')
   }
   const xp = Math.round((8 + e.lv * 6) * (SPECIES[e.sp].rare || e.boss ? 1.5 : 1) * (e.boss ? 2 : 1))
   const p = activeMon()
@@ -2928,11 +3401,13 @@ function caught() {
   const first = !st.caught[e.sp]
   st.caught[e.sp] = true
   st.seen[e.sp] = true
-  let where = 'It is waiting in your team list.'
-  if (st.party.length < PARTY_MAX) {
-    st.party.push(m.id)
-    where = 'It joined your party!'
+  const g = syncGoals()
+  if (g && elementsOf(SPECIES[e.sp]).indexOf('water') >= 0) {
+    g.daily.water++
+    g.weekly.water++
   }
+  let where = 'It is waiting in your team list.'
+  if (addToActiveTeam(m.id)) where = 'It joined your party!'
   const p = activeMon()
   const xp = Math.round((8 + e.lv * 6) / 2)
   const msgs = gainXp(p, xp)
@@ -3066,39 +3541,136 @@ function teamOrder() {
   return inParty.concat(rest)
 }
 
-function buildTeam(page) {
+// one Wristling row, shared by the 3 party slots and the ALL list
+function drawTeamRow(m, y, role) {
+  const s = SPECIES[m.sp]
+  mkArt(28, y, 'pnl_row')
+  mkImg(36, y + 4, 'mon/' + m.sp + '_s.png')
+  mkTextS(106, y + 6, 132, 28, fitSize(s.name, 128, 28, 20, 14), WHITE, align.LEFT, s.name)
+  if (role) mkText(238, y + 7, 46, 26, 12, role === 'LEAD' ? GOLD : LILAC, align.RIGHT, role)
+  mkText(286, y + 6, 66, 28, 17, LILAC, align.RIGHT, 'Lv ' + m.lv)
+  const bar = mkBar(106, y + 44, 132, 10, GREEN)
+  const mx = maxHp(m)
+  setBar(bar, m.hp / mx, hpColor(m.hp / mx))
+  // element dots, right beside the HP bar (same as the swap menu)
+  drawElDots(244, y + 44, s, 10)
+  const hungry = m.full < HUNGRY_BELOW
+  mkText(270, y + 36, 82, 26, 15, hungry ? ORANGE : LILAC, align.RIGHT, hpShown(m.hp) + '/' + mx)
+}
+
+function switchParty(i) {
+  if (i === st.teamIdx || i < 0 || i >= 3) return
+  syncTeams()
+  st.teamIdx = i
+  st.party = st.teams[i]
+  save()
+  goto('team', undefined)
+}
+
+function openTeamPicker(slot) {
+  if (st.party.length >= PARTY_MAX) return toast('Party is full (3). BENCH one first', GOLD)
+  // open the Book filtered to caught Wristlings, in pick-for-team mode
+  // remember the Book's own filter: it comes back when the picker is left
+  if (!bookFilterBackup) bookFilterBackup = { el: BOOK_FILTER.el, rarity: BOOK_FILTER.rarity, caught: BOOK_FILTER.caught }
+  BOOK_FILTER.el = null
+  BOOK_FILTER.rarity = null
+  BOOK_FILTER.caught = 'caught'
+  goto('book', { pick: slot, page: 0 }, 1)
+}
+let bookFilterBackup = null
+function leaveTeamPicker() {
+  if (bookFilterBackup) Object.assign(BOOK_FILTER, bookFilterBackup)
+  bookFilterBackup = null
+  gotoBack('team', undefined)
+}
+
+function pickTeamSpecies(id, slot) {
+  if (!st.caught[id]) return toast('Catch it first', GOLD)
+  if (st.party.length >= PARTY_MAX) return toast('Party is full (3). BENCH one first', GOLD)
+  // the Book is per species: add its strongest copy not already in this party
+  const copies = st.mons.filter((m) => m.sp === id).sort((a, b) => b.lv - a.lv || b.xp - a.xp || b.joy - a.joy || a.id - b.id)
+  if (!copies.length) return toast('No ' + SPECIES[id].name + ' left to add', GOLD)
+  const m = copies.find((x) => st.party.indexOf(x.id) < 0)
+  if (!m) return toast(SPECIES[id].name + ' is already in this party', GOLD)
+  addToActiveTeam(m.id)
+  save()
+  leaveTeamPicker()
+  toast(SPECIES[id].name + ' added to Party ' + (st.teamIdx + 1), GOLD)
+}
+
+// Leaving TEAM for the den is only allowed with someone in the active party.
+function leaveTeam() {
+  if (!st.party.length) {
+    toast('Add a Wristling first', GOLD)
+    return false
+  }
+  home()
+  return true
+}
+
+function detailBackArg(arg) {
+  return arg && arg.from === 'list' ? { all: true, page: arg.page || 0 } : undefined
+}
+
+function buildTeam(arg) {
+  if (arg && typeof arg === 'object' && arg.all) return buildTeamList(arg)
+  screen.teamAll = false
+  screen.page = 0
+  screen.pages = 1
+  mkArtC(2, 't_team')
+  // Party 1 / 2 / 3: saved teams; the active tab edits st.party
+  for (let i = 0; i < 3; i++) {
+    const x = 24 + i * 116
+    const on = i === st.teamIdx
+    mkRect(x, 46, 110, 30, on ? 0x8a5ad8 : 0x2a2350, 15)
+    const n = st.teams[i] ? st.teams[i].length : 0
+    mkTextS(x, 46, 110, 30, 13, on ? WHITE : LILAC, align.CENTER_H, 'PARTY ' + (i + 1) + ' · ' + n + '/' + PARTY_MAX)
+    addTap(x, 44, 110, 34, () => switchParty(i))
+  }
+  // three fixed slots: filled ones open details, empty ones show a + for the caught Book picker
+  for (let i = 0; i < PARTY_MAX; i++) {
+    const y = 84 + i * 76
+    const m = monById(st.party[i])
+    if (m) {
+      const slot = st.party.indexOf(m.id)
+      drawTeamRow(m, y, slot === 0 ? 'LEAD' : 'PARTY')
+      addTap(28, y, W - 56, 72, () => goto('detail', { id: m.id, from: 'team' }, 1))
+    } else {
+      mkArt(28, y, 'pnl_row')
+      // ring and plus share one centre (CX, y + 36); the bars are equal and even-sized
+      mkRing(CX - 20, y + 16, 40, 40, 0x8a5ad8, 20, 2)
+      mkRect(CX - 9, y + 34, 18, 4, GOLD, 2)
+      mkRect(CX - 2, y + 27, 4, 18, GOLD, 2)
+      addTap(28, y, W - 56, 72, () => openTeamPicker(i))
+    }
+  }
+  mkTextS(30, 314, W - 60, 28, 15, st.party.length ? LILAC : GOLD, align.CENTER_H, st.party.length ? 'Tap a Wristling for LEAD / BENCH' : 'Tap + to add a Wristling')
+  mkArtButton(39, 360, 'btn_back_s', () => leaveTeam())
+  mkArtButton(201, 360, 'btn_all', () => goto('team', { all: true, page: 0 }, 1))
+}
+
+// the old paged list of every owned Wristling (party first, then bench by level)
+function buildTeamList(arg) {
   const list = teamOrder()
   const pages = Math.max(1, Math.ceil(list.length / 3))
-  page = clamp(page || 0, 0, pages - 1)
+  const page = clamp((arg && arg.page) || 0, 0, pages - 1)
+  screen.teamAll = true
   screen.page = page
   screen.pages = pages
   mkArtC(2, 't_team')
   mkText(40, 46, W - 80, 20, 15, LILAC, align.CENTER_H, list.length + (list.length === 1 ? ' Wristling' : ' Wristlings'))
   list.slice(page * 3, page * 3 + 3).forEach((m, i) => {
     const y = 70 + i * 80
-    const s = SPECIES[m.sp]
-    mkArt(28, y, 'pnl_row')
-    mkImg(36, y + 4, 'mon/' + m.sp + '_s.png')
-    mkTextS(106, y + 6, 150, 30, 22, WHITE, align.LEFT, s.name)
     const slot = st.party.indexOf(m.id)
-    const role = slot === 0 ? 'LEAD' : slot > 0 ? 'PARTY' : ''
-    if (role) mkText(208, y + 8, 52, 26, 14, GOLD, align.RIGHT, role)
-    mkText(262, y + 6, 90, 30, 18, LILAC, align.RIGHT, 'Lv ' + m.lv)
-    const bar = mkBar(106, y + 44, 132, 10, GREEN)
-    const mx = maxHp(m)
-    setBar(bar, m.hp / mx, hpColor(m.hp / mx))
-    // element dots, right beside the HP bar (same as the swap menu)
-    drawElDots(244, y + 44, s, 10)
-    const hungry = m.full < HUNGRY_BELOW
-    mkText(270, y + 36, 82, 26, 15, hungry ? ORANGE : LILAC, align.RIGHT, hpShown(m.hp) + '/' + mx)
-    addTap(28, y, W - 56, 72, () => goto('detail', { id: m.id, page }, 1))
+    drawTeamRow(m, y, slot === 0 ? 'LEAD' : slot > 0 ? 'PARTY' : '')
+    addTap(28, y, W - 56, 72, () => goto('detail', { id: m.id, from: 'list', page }, 1))
   })
   if (pages > 1) {
-    mkArtButton(50, 312, 'btn_prev', () => goto('team', (page + pages - 1) % pages, -1))
+    mkArtButton(50, 312, 'btn_prev', () => goto('team', { all: true, page: (page + pages - 1) % pages }, -1))
     mkTextS(130, 312, 130, 50, 20, LILAC, align.CENTER_H, page + 1 + ' / ' + pages)
-    mkArtButton(260, 312, 'btn_next', () => goto('team', (page + 1) % pages, 1))
+    mkArtButton(260, 312, 'btn_next', () => goto('team', { all: true, page: (page + 1) % pages }, 1))
   } else mkTextS(30, 312, W - 60, 50, 17, LILAC, align.CENTER_H, 'Tap a Wristling for details')
-  mkArtButton(95, 368, 'btn_back', () => home())
+  mkArtButton(95, 368, 'btn_back', () => gotoBack('team', undefined))
 }
 
 function buildDetail(arg) {
@@ -3109,8 +3681,8 @@ function buildDetail(arg) {
   const el = ELEMENTS[s.el]
   mkArt(CX - 70, 8, 'plate140')
   mkImg(CX - 64, 12, 'mon/' + m.sp + '.png')
-  // safe-release lock (opposite of RELEASE): prevents accidental release
-  u.lockBtn = mkArtButton(26, 16, m.lock ? 'btn_lock_on' : 'btn_lock', () => {
+  // safe-release lock (exact mirror of RELEASE): prevents accidental release
+  u.lockBtn = mkArtButton(36, 16, m.lock ? 'btn_lock_on' : 'btn_lock', () => {
     m.lock = !m.lock
     setArtButton(u.lockBtn, true, m.lock ? 'btn_lock_on' : 'btn_lock')
     if (m.lock) {
@@ -3131,14 +3703,15 @@ function buildDetail(arg) {
       setArtButton(u.relBtn, true, 'btn_release_sure')
       return
     }
-    st.party = st.party.filter((x) => x !== m.id)
+    removeFromTeams(m.id)
     st.pendingEvo = st.pendingEvo.filter((x) => x !== m.id)
     st.mons = st.mons.filter((x) => x.id !== m.id)
     const bId = s.berry
     st.berries[bId]++
+    addGold(RELEASE_GOLD)
     save()
-    gotoBack('team', arg.page)
-    toast('Released ' + s.name + ' (+1 ' + BERRIES.find((b) => b.id === bId).name + ')', GOLD)
+    gotoBack('team', detailBackArg(arg))
+    toast('Released ' + s.name + ' (+1 ' + BERRIES.find((b) => b.id === bId).name + ', +' + RELEASE_GOLD + ' gold)', GOLD)
   })
   mkTextS(30, 148, W - 60, 34, 28, WHITE, align.CENTER_H, s.name + '  Lv ' + m.lv)
   const fav = st.favKnown[m.sp] ? 'loves ' + BERRIES.find((b) => b.id === s.berry).name : 'favourite berry: ?'
@@ -3163,25 +3736,26 @@ function buildDetail(arg) {
   const slot = st.party.indexOf(m.id)
   mkArtButton(34, 322, slot === 0 ? 'btn_leader' : 'btn_lead', () => {
     if (slot === 0) return
-    st.party = st.party.filter((x) => x !== m.id)
-    st.party.unshift(m.id)
-    if (st.party.length > PARTY_MAX) st.party.pop()
+    const ids = st.party.filter((x) => x !== m.id)
+    ids.unshift(m.id)
+    if (ids.length > PARTY_MAX) ids.pop()
+    setActiveTeam(ids)
     save()
     goto('detail', arg, 1)
   })
   mkArtButton(143, 322, slot >= 0 ? 'btn_bench' : 'btn_join', () => {
     if (slot >= 0) {
       if (st.party.length <= 1) return toast('Keep at least one in the party', GOLD)
-      st.party = st.party.filter((x) => x !== m.id)
+      setActiveTeam(st.party.filter((x) => x !== m.id))
     } else {
       if (st.party.length >= PARTY_MAX) return toast('Party is full (3). BENCH one first', GOLD)
-      st.party.push(m.id)
+      addToActiveTeam(m.id)
     }
     save()
     goto('detail', arg, 1)
   })
-  mkArtButton(252, 322, 'btn_feed_s', () => goto('feed', { id: m.id, back: 'detail', page: arg.page }, 1))
-  mkArtButton(95, 376, 'btn_back', () => gotoBack('team', arg.page))
+  mkArtButton(252, 322, 'btn_feed_s', () => goto('feed', { id: m.id, back: 'detail', from: arg.from, page: arg.page }, 1))
+  mkArtButton(95, 376, 'btn_back', () => gotoBack('team', detailBackArg(arg)))
   // built last, so no button is drawn on top of the panel
   buildMoveInfoOverlay()
 }
@@ -3195,31 +3769,73 @@ function tickDetail(t) {
 }
 
 // ---------- feeding ----------
+// One feeding rule shared by the FEED screen and the BAG tab. kind: 'berry' | 'treat'.
+// Returns 'none' (out of stock), 'full' (too full to eat), 'fav' or 'ok'.
+function feedMon(m, item, kind) {
+  const s = SPECIES[m.sp]
+  const mx = maxHp(m)
+  const have = kind === 'berry' ? st.berries[item.id] || 0 : bagCount(item.id)
+  if (have <= 0) return 'none'
+  const heal = item.heal !== undefined ? item.heal : FEED_HEAL
+  if (m.full >= 95 && m.hp >= mx && !item.xp) return 'full'
+  if (kind === 'berry') st.berries[item.id]--
+  else bagTake(item.id, 1)
+  const fav = kind === 'berry' && s.berry === item.id
+  m.full = clamp(m.full + (item.full || 0) + (fav ? FAV_FULL_BONUS : 0), 0, 100)
+  m.joy = clamp(m.joy + (item.joy || 0) + (fav ? FAV_JOY_BONUS : 0), 0, 100)
+  if (heal > 0) m.hp = Math.min(mx, m.hp + mx * heal)
+  if (item.xp) gainXp(m, item.xp)
+  if (fav) st.favKnown[m.sp] = true
+  queueEvolution(m, null)
+  return fav ? 'fav' : 'ok'
+}
+
+// the cell icon for a berry or a treat
+function feedIcon(item, kind) {
+  return kind === 'berry' ? 'item/berry_' + item.id + '.png' : 'item/it_' + item.id + '.png'
+}
+
 function buildFeed(arg) {
   const u = screen.ui
   const m = monById(arg.id)
+  const fp = arg.fp ? 1 : 0
+  const list = fp ? TREATS : BERRIES
+  const kind = fp ? 'treat' : 'berry'
   u.m = m
-  mkArt(CX - 70, 8, 'plate140')
-  u.img = mkImg(CX - 64, 12, 'mon/' + m.sp + '.png')
-  mkTextS(30, 148, W - 60, 34, 26, WHITE, align.CENTER_H, SPECIES[m.sp].name)
-  mkText(44, 186, 56, 20, 15, LILAC, align.LEFT, 'FOOD')
-  u.food = mkBar(100, 190, 200, 12, ORANGE)
-  mkText(44, 206, 56, 20, 15, LILAC, align.LEFT, 'JOY')
-  u.joy = mkBar(100, 210, 200, 12, PINK)
-  u.counts = BERRIES.map((b, i) => {
-    const x = 33 + i * 82
-    mkArt(x, 234, 'pnl_cell_feed')
-    mkImg(x + 15, 242, 'item/berry_' + b.id + '.png')
-    addTap(x, 234, 78, 92, () => feed(b))
-    return mkTextS(x, 292, 78, 28, 20, WHITE, align.CENTER_H, '')
+  u.fp = fp
+  u.item = list
+  u.kind = kind
+  mkArt(CX - 70, 4, 'plate140')
+  u.img = mkImg(CX - 64, 8, 'mon/' + m.sp + '.png')
+  mkTextS(30, 142, W - 60, 32, 25, WHITE, align.CENTER_H, SPECIES[m.sp].name)
+  mkText(44, 174, 56, 20, 15, LILAC, align.LEFT, 'FOOD')
+  u.food = mkBar(100, 178, 200, 12, ORANGE)
+  mkText(44, 194, 56, 20, 15, LILAC, align.LEFT, 'JOY')
+  u.joy = mkBar(100, 198, 200, 12, PINK)
+  // BERRIES / TREATS page chips (swipe left or right too)
+  const tabs = ['BERRIES', 'TREATS']
+  tabs.forEach((label, i) => {
+    mkRect(100 + i * 96, 218, 92, 24, i === fp ? 0x8a5ad8 : 0x2a2350, 12)
+    mkTextS(100 + i * 96, 218, 92, 24, 13, i === fp ? WHITE : LILAC, align.CENTER_H, label)
+    addTap(100 + i * 96, 216, 92, 28, () => { if (i !== fp) goto('feed', { id: m.id, back: arg.back, from: arg.from, page: arg.page, fp: i }) })
   })
-  // once the favourite is known, highlight its cell so feeding it is one tap
-  const favI = BERRIES.findIndex((b) => b.id === SPECIES[m.sp].berry)
-  const favX = 33 + Math.max(0, favI) * 82
-  u.favRing = mkRing(favX, 234, 78, 92, GOLD, 16, 3)
-  u.hint = mkTextS(24, 330, W - 48, 30, 18, LILAC, align.CENTER_H, 'Tap a berry to feed')
-  mkArtButton(95, 368, 'btn_back', () => {
-    if (arg.back === 'detail') gotoBack('detail', { id: m.id, page: arg.page })
+  // one page at a time: only the active page's cells are built
+  u.counts = list.map((it, i) => {
+    const x = 33 + i * 82
+    mkArt(x, 248, 'pnl_cell_feed')
+    mkImg(x + 15, 256, feedIcon(it, kind))
+    addTap(x, 248, 78, 92, () => feed(it))
+    return mkTextS(x, 306, 78, 28, 20, WHITE, align.CENTER_H, '')
+  })
+  // once the favourite is known, highlight its cell so feeding it is one tap (berries only)
+  if (kind === 'berry') {
+    const favI = BERRIES.findIndex((b) => b.id === SPECIES[m.sp].berry)
+    const favX = 33 + Math.max(0, favI) * 82
+    u.favRing = mkRing(favX, 248, 78, 92, GOLD, 16, 3)
+  } else u.favRing = null
+  u.hint = mkTextS(24, 342, W - 48, 24, 16, LILAC, align.CENTER_H, kind === 'berry' ? 'Tap a berry to feed' : 'Tap a treat to feed')
+  mkArtButton(95, 372, 'btn_back', () => {
+    if (arg.back === 'detail') gotoBack('detail', { id: m.id, from: arg.from, page: arg.page })
     else home()
   })
   updateFeed()
@@ -3230,12 +3846,14 @@ function updateFeed() {
   setBar(u.food, u.m.full / 100)
   setBar(u.joy, u.m.joy / 100)
   const s = SPECIES[u.m.sp]
+  const berryPage = u.kind === 'berry'
   const known = !!st.favKnown[u.m.sp]
-  setVisible(u.favRing, known)
-  BERRIES.forEach((b, i) => {
-    setText(u.counts[i], 'x' + st.berries[b.id])
-    const fav = known && b.id === s.berry
-    setTextColor(u.counts[i], st.berries[b.id] > 0 ? (fav ? GOLD : WHITE) : DIM)
+  if (u.favRing) setVisible(u.favRing, berryPage && known)
+  u.item.forEach((it, i) => {
+    const n = berryPage ? st.berries[it.id] : bagCount(it.id)
+    setText(u.counts[i], 'x' + n)
+    const fav = berryPage && known && it.id === s.berry
+    setTextColor(u.counts[i], n > 0 ? (fav ? GOLD : WHITE) : DIM)
   })
 }
 
@@ -3243,25 +3861,22 @@ function feed(b) {
   const u = screen.ui
   const m = u.m
   const s = SPECIES[m.sp]
-  if (st.berries[b.id] <= 0) return toast('No ' + b.name + 's: walk to find more', GOLD)
-  if (m.full >= 95 && m.hp >= maxHp(m)) return toast(s.name + ' is full!', ORANGE)
-  st.berries[b.id]--
-  const fav = s.berry === b.id
-  m.full = clamp(m.full + b.full + (fav ? FAV_FULL_BONUS : 0), 0, 100)
-  m.joy = clamp(m.joy + b.joy + (fav ? FAV_JOY_BONUS : 0), 0, 100)
-  m.hp = Math.min(maxHp(m), m.hp + maxHp(m) * FEED_HEAL)
-  if (fav) {
-    const first = !st.favKnown[m.sp]
-    st.favKnown[m.sp] = true
-    setText(u.hint, first ? 'Its FAVOURITE! Lots of JOY!' : 'Its favourite! Lots of JOY!')
+  const berryPage = u.kind === 'berry'
+  const res = feedMon(m, b, u.kind)
+  if (res === 'none') return toast('No ' + b.name + (berryPage ? 's' : '') + (berryPage ? ': walk to find more' : ': buy more in the SHOP'), GOLD)
+  if (res === 'full') return toast(s.name + ' is full!', ORANGE)
+  if (res === 'fav') {
+    setText(u.hint, 'Its FAVOURITE! Lots of JOY!')
     setTextColor(u.hint, PINK)
     buzz('strong', 'other')
   } else {
-    setText(u.hint, pick(['Yum!', 'Munch munch...', 'Tasty!', 'Thanks!']))
+    if (b.heal) setText(u.hint, 'Hearty! HP restored!')
+    else if (b.xp) setText(u.hint, 'Yum! +' + b.xp + ' XP!')
+    else if (u.fp) setText(u.hint, 'So sweet!')
+    else setText(u.hint, pick(['Yum!', 'Munch munch...', 'Tasty!', 'Thanks!']))
     setTextColor(u.hint, WHITE)
     buzz('light', 'other')
   }
-  queueEvolution(m, null)
   if (st.pendingEvo.indexOf(m.id) >= 0) toast(s.name + ' is ready to evolve!', GOLD)
   updateFeed()
   save()
@@ -3308,7 +3923,7 @@ function findText(id, worst) {
     const metPre = !worst && (st.seen[PRE[id]] || st.caught[PRE[id]])
     parts.push('Evolves from ' + (metPre ? p.name : "one you haven't met yet") + ' at Lv ' + p.evoLv + (p.evoPai ? ' with ' + p.evoPai + '+ weekly PAI' : '') + (p.evoSteps ? ' after walking ' + fmt(p.evoSteps) + ' steps as your lead' : '') + '. Also wild once your lead is Lv ' + (PRE[PRE[id]] ? WILD_FINAL_LV : WILD_EVOLVED_LV) + '+.')
   }
-  if (s.dream) parts.push('Rare. After a night with lots of REM sleep it may wait as a DREAM VISITOR in the morning.')
+  if (s.dream) parts.push('Rare. After a night of ' + (DREAM_SLEEP_MIN / 60) + 'h+ sleep it may wait as a DREAM VISITOR in the morning.')
   else if (s.legend === 'steps') parts.push('LEGEND, only one. Appears once the game has counted ' + fmt(LEGEND_STEPS) + ' of your steps (' + (worst ? fmt(LEGEND_STEPS) : fmt(st.life.steps)) + ' so far), in ' + pct(LEGEND_CHANCE) + ' of explores.')
   else if (s.legend === 'streak') parts.push('LEGEND, only one. Appears after a ' + STREAK_DAYS + '-day streak of ' + fmt(STREAK_STEPS) + '+ steps a day (now ' + (worst ? STREAK_DAYS : streakNow()) + '), in ' + pct(LEGEND_CHANCE) + ' of explores. If it faints it is back tomorrow.')
   else if (RARES.some((r) => r.id === id)) {
@@ -3322,19 +3937,112 @@ function findText(id, worst) {
   return parts.join(' ')
 }
 
+// ---------- book filters & stats ----------
+// session-only filter state, kept while browsing in and out of creature pages
+const BOOK_FILTER = { el: null, rarity: null, caught: null }
+const BOOK_RARITY = {
+  common: { name: 'COMMON', color: LILAC },
+  uncommon: { name: 'UNCOMMON', color: BLUE },
+  event: { name: 'EVENT', color: PINK },
+  rare: { name: 'RARE', color: GOLD },
+  legend: { name: 'LEGEND', color: PURPLE }
+}
+const BOOK_RARITY_KEYS = ['common', 'uncommon', 'event', 'rare', 'legend']
+// calendar-limited creatures get EVENT; night, weather and compass-gated ones
+// stay UNCOMMON. Every evolved form inherits its first form's tier, and the
+// everyday activity/time conditions count as COMMON. Battle rarity is separate
+// (rarityOf above), so catch rates and ring speed do not change.
+const BOOK_EVENT_CONDS = ['halloween', 'december', 'easter', 'newyear', 'valentine', 'midsummer', 'friday13']
+const BOOK_UNCOMMON_CONDS = ['rain', 'sun', 'mist', 'north', 'south', 'compass']
+const BOOK_CAUGHT = [
+  { key: null, name: 'ALL' },
+  { key: 'caught', name: 'CAUGHT' },
+  { key: 'missing', name: 'MISSING' }
+]
+
+// legends get their own tier here; battle rarity still counts them as rare
+function bookRarity(id) {
+  let root = id
+  while (PRE[root]) root = PRE[root]
+  const s = SPECIES[root]
+  if (s.legend) return 'legend'
+  if (s.rare) return 'rare'
+  if (BOOK_EVENT_CONDS.indexOf(s.cond) >= 0) return 'event'
+  if (s.time === 'night' || BOOK_UNCOMMON_CONDS.indexOf(s.cond) >= 0) return 'uncommon'
+  return 'common'
+}
+function bookList() {
+  return BOOK.filter((id) => {
+    const s = SPECIES[id]
+    if (BOOK_FILTER.el && elementsOf(s).indexOf(BOOK_FILTER.el) < 0) return false
+    if (BOOK_FILTER.rarity && bookRarity(id) !== BOOK_FILTER.rarity) return false
+    if (BOOK_FILTER.caught === 'caught' && !st.caught[id]) return false
+    if (BOOK_FILTER.caught === 'missing' && st.caught[id]) return false
+    return true
+  })
+}
+function bookStats(ids) {
+  let caught = 0
+  let seen = 0
+  for (const id of ids) {
+    if (st.caught[id]) caught++
+    if (st.caught[id] || st.seen[id]) seen++
+  }
+  return { caught, seen, total: ids.length }
+}
+function bookPct(n, total) {
+  return total > 0 ? Math.round((n / total) * 100) + '%' : '0%'
+}
+function bookFilterSummary() {
+  const parts = []
+  if (BOOK_FILTER.el) parts.push(SHORT[BOOK_FILTER.el] || ELEMENTS[BOOK_FILTER.el].name)
+  if (BOOK_FILTER.rarity) parts.push(BOOK_RARITY[BOOK_FILTER.rarity].name)
+  if (BOOK_FILTER.caught === 'caught') parts.push('CAUGHT')
+  if (BOOK_FILTER.caught === 'missing') parts.push('MISSING')
+  return parts.length ? parts.join(', ') + ' >' : 'FILTER >'
+}
+
+// when the Book is open as the TEAM picker, `pick` is the slot being filled
+function bookArgFor(pick, page) {
+  return pick === null || pick === undefined ? page : { pick, page }
+}
+
 function buildBook(arg) {
   const per = 12
-  const pages = Math.ceil(BOOK.length / per) + 1 // the last page: badges and rewards
-  const info = arg && typeof arg === 'object' ? arg.info : null
+  const view = bookList()
+  const gridPages = Math.max(1, Math.ceil(view.length / per))
+  const pages = gridPages + 1 // the last page: badges and rewards
+  const pick = arg && typeof arg === 'object' && arg.pick !== undefined ? arg.pick : null
   let page = arg && typeof arg === 'object' ? arg.page : arg
   page = clamp(page || 0, 0, pages - 1)
   screen.page = page
   screen.pages = pages
-  const caughtN = BOOK.filter((id) => st.caught[id]).length
+  screen.bookPick = pick
+  const all = bookStats(BOOK)
+  const match = bookStats(view)
+  const filtered = !!(BOOK_FILTER.el || BOOK_FILTER.rarity || BOOK_FILTER.caught)
   mkArtC(2, 't_book')
-  mkText(40, 46, W - 80, 20, 15, LILAC, align.CENTER_H, 'caught ' + caughtN + ' / ' + BOOK.length + '  -  tap one for details')
+  // header line: completion (or the filtered match) on the left, filter button on the right
+  if (pick !== null) {
+    const left = 'PICK FOR PARTY ' + (st.teamIdx + 1)
+    mkText(20, 42, 154, 24, 13, GOLD, align.LEFT, left)
+    const summary = bookFilterSummary()
+    mkTextS(174, 42, 198, 24, fitSize(summary, 196, 24, 12, 9), LILAC, align.RIGHT, summary)
+  } else if (filtered) {
+    const left = 'MATCH ' + match.caught + '/' + match.total + ' - ' + bookPct(match.caught, match.total)
+    mkText(20, 42, 152, 24, fitSize(left, 150, 24, 13, 10), LILAC, align.LEFT, left)
+    const summary = bookFilterSummary()
+    mkTextS(174, 42, 198, 24, fitSize(summary, 196, 24, 12, 9), GOLD, align.RIGHT, summary)
+  } else {
+    const left = 'CAUGHT ' + all.caught + '/' + all.total + ' - ' + bookPct(all.caught, all.total) + '  SEEN ' + all.seen + '/' + all.total
+    mkText(20, 42, 252, 24, fitSize(left, 250, 24, 13, 10), LILAC, align.LEFT, left)
+    mkTextS(278, 42, 94, 24, 13, GOLD, align.RIGHT, 'FILTER >')
+  }
+  addTap(0, 38, W, 30, openBookFilter)
   if (page === pages - 1) buildRewards()
-  else BOOK.slice(page * per, page * per + per).forEach((id, i) => {
+  else if (!view.length) {
+    mkTextS(40, 140, W - 80, 80, 18, LILAC, align.CENTER_H, 'No Wristlings match these filters.\nTap FILTER to change them.')
+  } else view.slice(page * per, page * per + per).forEach((id, i) => {
     const x = 37 + (i % 4) * 80
     const y = 68 + Math.floor(i / 4) * 82
     mkArt(x, y, 'pnl_cell')
@@ -3342,13 +4050,175 @@ function buildBook(arg) {
     const seen = caught || st.seen[id]
     mkImg(x + 6, y + 2, 'mon/' + id + (caught ? '_s' : '_x') + '.png')
     mkText(x, y + 60, 76, 20, 13, caught ? WHITE : seen ? LILAC : DIM, align.CENTER_H, seen ? SPECIES[id].name : '???')
-    addTap(x, y, 76, 80, () => goto('book', { page, info: id }, 1))
+    addTap(x, y, 76, 80, () => {
+      if (pick !== null) pickTeamSpecies(id, pick)
+      else openBookInfo(id, page)
+    })
   })
-  mkArtButton(50, 316, 'btn_prev', () => goto('book', (page + pages - 1) % pages, -1))
+  mkArtButton(50, 316, 'btn_prev', () => goto('book', bookArgFor(pick, (page + pages - 1) % pages), -1))
   mkTextS(130, 316, 130, 50, 20, LILAC, align.CENTER_H, page + 1 + ' / ' + pages)
-  mkArtButton(260, 316, 'btn_next', () => goto('book', (page + 1) % pages, 1))
-  mkArtButton(95, 372, 'btn_back', () => home())
-  if (info) buildBookPage(info, page)
+  mkArtButton(260, 316, 'btn_next', () => goto('book', bookArgFor(pick, (page + 1) % pages), 1))
+  mkArtButton(95, 372, 'btn_back', () => {
+    if (pick !== null) leaveTeamPicker()
+    else home()
+  })
+}
+
+// the filter / completion overlay. Taps are routed here by fireTap while it is open.
+function buildBookFilterOverlay() {
+  const ui = screen.ui
+  const o = (ui.filterMenu = { ws: [], open: false, dirty: false, elRows: [], rarRows: [] })
+  const add = (w) => {
+    o.ws.push(w)
+    return w
+  }
+  add(mkRect(0, 0, W, H, INK, 0))
+  add(mkArt(20, 20, 'pnl_big'))
+  add(mkTextS(30, 28, W - 60, 30, 24, GOLD, align.CENTER_H, 'BOOK FILTER'))
+  o.stats = add(mkText(24, 58, W - 48, 20, 13, LILAC, align.CENTER_H, ''))
+
+  const addSection = (label, y) => {
+    add(mkText(38, y, 200, 16, 12, LILAC, align.LEFT, label))
+  }
+  const addRow = (rows, key, col, y, dotColor, w, h) => {
+    const x = col === 0 ? 38 : 198
+    const bg = add(mkRect(x - 3, y, w + 6, h, 0x342b66, 8))
+    setVisible(bg, false)
+    const dot = add(mkRect(x + 5, y + (h - 10) / 2, 10, 10, dotColor, 5))
+    const text = add(mkTextS(x + 21, y, w - 24, h, 13, WHITE, align.LEFT, ''))
+    const row = { key, x: x - 3, y: y - 1, w: w + 6, h: h + 2, bg, dot, text }
+    rows.push(row)
+    return row
+  }
+
+  addSection('ELEMENT', 78)
+  const elKeys = [null].concat(Object.keys(ELEMENTS))
+  elKeys.forEach((key, i) => {
+    const col = i % 2
+    const y = 94 + Math.floor(i / 2) * 26
+    addRow(o.elRows, key, col, y, key ? ELEMENTS[key].color : GOLD, 152, 24)
+  })
+  addSection('RARITY', 228)
+  const rarKeys = [null].concat(BOOK_RARITY_KEYS)
+  rarKeys.forEach((key, i) => {
+    const col = i % 2
+    const y = 244 + Math.floor(i / 2) * 26
+    addRow(o.rarRows, key, col, y, key ? BOOK_RARITY[key].color : GOLD, 152, 24)
+  })
+
+  // caught / missing filter row: three little pills (ALL, CAUGHT, MISSING)
+  const cy = 324
+  add(mkTextS(43, cy, 62, 26, 12, LILAC, align.LEFT, 'SHOW'))
+  o.caughtBtns = BOOK_CAUGHT.map((m, i) => {
+    const x = 106 + i * 82
+    const bg = add(mkRect(x, cy + 3, 78, 20, 0x4a4466, 10))
+    const txt = add(mkTextS(x, cy + 3, 78, 20, 12, WHITE, align.CENTER_H, m.name))
+    return { key: m.key, x, y: cy, w: 78, h: 26, bg, txt }
+  })
+
+  add(mkArt(38, 354, 'btn_filter_clear'))
+  add(mkArt(212, 354, 'btn_filter_done'))
+  add(mkText(30, 394, W - 60, 18, 13, DIM, align.CENTER_H, 'tap outside to close'))
+  o.ws.forEach((w) => setVisible(w, false))
+}
+
+function updateBookFilterPanel() {
+  const o = screen.ui.filterMenu
+  if (!o) return
+  const all = bookStats(BOOK)
+  setText(o.stats, 'Caught ' + all.caught + '/' + all.total + ' - ' + bookPct(all.caught, all.total) + '   Seen ' + all.seen + '/' + all.total)
+  o.elRows.forEach((row) => {
+    const ids = row.key ? BOOK.filter((id) => elementsOf(SPECIES[id]).indexOf(row.key) >= 0) : BOOK
+    const c = bookStats(ids).caught
+    setText(row.text, (row.key ? ELEMENTS[row.key].name : 'ALL') + '  ' + c + '/' + ids.length)
+    const sel = BOOK_FILTER.el === row.key
+    setVisible(row.bg, sel)
+    setTextColor(row.text, sel ? GOLD : WHITE)
+  })
+  const elBase = BOOK_FILTER.el
+    ? BOOK.filter((id) => elementsOf(SPECIES[id]).indexOf(BOOK_FILTER.el) >= 0)
+    : BOOK
+  o.rarRows.forEach((row) => {
+    const ids = row.key ? elBase.filter((id) => bookRarity(id) === row.key) : elBase
+    const c = bookStats(ids).caught
+    setText(row.text, (row.key ? BOOK_RARITY[row.key].name : 'ALL') + '  ' + c + '/' + ids.length)
+    const sel = BOOK_FILTER.rarity === row.key
+    setVisible(row.bg, sel)
+    setTextColor(row.text, sel ? GOLD : WHITE)
+  })
+  o.caughtBtns.forEach((btn) => {
+    const sel = BOOK_FILTER.caught === btn.key
+    setRect(btn.bg, { color: sel ? GREEN : 0x4a4466 })
+    setTextColor(btn.txt, sel ? WHITE : LILAC)
+  })
+}
+
+function openBookFilter() {
+  if (!screen.ui.filterMenu) {
+    buildBookFilterOverlay()
+    raiseTouchLayer()
+  }
+  const o = screen.ui.filterMenu
+  if (!o || o.open) return
+  o.ws.forEach((w) => setVisible(w, true))
+  o.open = true
+  o.dirty = false
+  updateBookFilterPanel()
+}
+function closeBookFilter() {
+  const o = screen.ui.filterMenu
+  if (!o || !o.open) return
+  o.ws.forEach((w) => setVisible(w, false))
+  o.open = false
+  if (o.dirty) goto('book', bookArgFor(screen.bookPick, 0))
+}
+function bookFilterTap(x, y) {
+  const o = screen.ui.filterMenu
+  if (!o) return
+  const hit = (r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+  for (const row of o.elRows) {
+    if (!hit(row)) continue
+    const next = row.key !== null && BOOK_FILTER.el === row.key ? null : row.key
+    if (next !== BOOK_FILTER.el) {
+      BOOK_FILTER.el = next
+      o.dirty = true
+    }
+    updateBookFilterPanel()
+    return
+  }
+  for (const row of o.rarRows) {
+    if (!hit(row)) continue
+    const next = row.key !== null && BOOK_FILTER.rarity === row.key ? null : row.key
+    if (next !== BOOK_FILTER.rarity) {
+      BOOK_FILTER.rarity = next
+      o.dirty = true
+    }
+    updateBookFilterPanel()
+    return
+  }
+  for (const btn of o.caughtBtns) {
+    if (x >= btn.x && x < btn.x + btn.w && y >= btn.y && y < btn.y + btn.h) {
+      if (BOOK_FILTER.caught !== btn.key) {
+        BOOK_FILTER.caught = btn.key
+        o.dirty = true
+      }
+      updateBookFilterPanel()
+      return
+    }
+  }
+  if (x >= 38 && x < 178 && y >= 354 && y < 390) {
+    if (BOOK_FILTER.el || BOOK_FILTER.rarity || BOOK_FILTER.caught) o.dirty = true
+    BOOK_FILTER.el = null
+    BOOK_FILTER.rarity = null
+    BOOK_FILTER.caught = null
+    updateBookFilterPanel()
+    return
+  }
+  if (x >= 212 && x < 352 && y >= 354 && y < 390) {
+    closeBookFilter()
+    return
+  }
+  if (x < 20 || x >= W - 20 || y < 20 || y >= H - 20) closeBookFilter()
 }
 
 // the book's last page: a badge per category, and the next reward
@@ -3363,6 +4233,64 @@ function buildRewards() {
   })
   const nx = nextMilestone()
   mkTextS(24, 274, W - 48, 42, size, GREEN, align.CENTER_H, nx ? 'At ' + nx[0] + ' caught: ' + rewardText(nx[1], nx[2], nx[3]) : 'Every book reward collected!')
+}
+
+// ---------- goals (purple star on the den) ----------
+function buildGoals(arg) {
+  const g = syncGoals()
+  const pages = 3
+  const page = clamp(arg || 0, 0, pages - 1)
+  screen.page = page
+  screen.pages = pages
+  mkArtC(2, 't_goals')
+  const tabs = ['DAILY', 'WEEKLY', 'BADGES']
+  tabs.forEach((label, i) => {
+    const x = 30 + i * 112
+    mkRect(x, 46, 106, 26, i === page ? 0x8a5ad8 : 0x2a2350, 13)
+    mkTextS(x, 46, 106, 26, 14, i === page ? WHITE : LILAC, align.CENTER_H, label)
+    addTap(x, 44, 106, 30, () => { if (i !== page) goto('goals', i) })
+  })
+  if (page < 2) buildGoalPage(g, page === 1)
+  else buildBadgePage(g)
+  mkArtButton(95, 384, 'btn_back', () => gotoBack('den'))
+}
+
+function buildGoalPage(g, weekly) {
+  goalList(weekly).forEach((goal, i) => {
+    const y = 84 + i * 86
+    const prog = goalProgress(g, weekly, goal)
+    const done = prog >= goal.target
+    const claimed = goalClaimed(g, weekly, goal)
+    const ready = done && !claimed
+    mkArt(28, y, ready ? 'pnl_goal_hot' : 'pnl_goal')
+    mkTextS(42, y + 8, 208, 24, 18, claimed ? LILAC : WHITE, align.LEFT, goal.text)
+    if (ready) mkTextS(250, y + 8, 98, 24, 14, GOLD, align.RIGHT, 'CLAIM!')
+    else if (claimed) mkTextS(250, y + 8, 98, 24, 14, GREEN, align.RIGHT, 'DONE')
+    const bar = mkBar(42, y + 40, 190, 12, goal.color)
+    setBar(bar, prog / goal.target, claimed ? GREEN : ready ? GOLD : goal.color)
+    mkTextS(238, y + 34, 110, 22, 13, claimed ? GREEN : WHITE, align.RIGHT, fmt(prog) + '/' + fmt(goal.target))
+    mkText(42, y + 55, 306, 18, 12, claimed ? DIM : GOLD, align.LEFT, 'Reward: ' + goalRewardText(goal.reward))
+    addTap(28, y, 334, 80, () => claimGoal(weekly, goal))
+  })
+  mkText(30, 346, W - 60, 20, 13, DIM, align.CENTER_H, weekly ? 'New weekly goals on Monday' : 'New daily goals at midnight')
+}
+
+function buildBadgePage(g) {
+  let doneCount = 0
+  for (const b of GOAL_BADGES) if (goalBadgeValue(g, b) >= b.target) doneCount++
+  const caught = BOOK.filter((id) => st.caught[id]).length
+  mkTextS(24, 78, W - 48, 20, 13, LILAC, align.CENTER_H, 'BADGES ' + doneCount + '/' + GOAL_BADGES.length + '   BOOK ' + caught + '/' + BOOK.length)
+  GOAL_BADGES.forEach((b, i) => {
+    const x = 28 + (i % 2) * 172
+    const y = 102 + Math.floor(i / 2) * 68
+    const val = Math.min(b.target, goalBadgeValue(g, b))
+    const done = val >= b.target
+    mkArt(x, y, done ? 'pnl_badge_done' : 'pnl_badge')
+    mkArt(x + 9, y + 18, done ? 'ico_star' : 'ico_star_off')
+    mkTextS(x + 40, y + 6, 114, 18, fitSize(b.name, 112, 18, 12, 10), done ? GOLD : LILAC, align.LEFT, b.name)
+    mkText(x + 40, y + 23, 114, 16, fitSize(b.sub, 112, 16, 10, 9), done ? LILAC : DIM, align.LEFT, b.sub)
+    mkText(x + 40, y + 39, 114, 16, 10, done ? GREEN : DIM, align.LEFT, done ? 'UNLOCKED' : fmt(val) + '/' + fmt(b.target))
+  })
 }
 
 // one creature's page, on top of the grid (a tap anywhere closes it)
@@ -3394,62 +4322,521 @@ function buildBookPage(id, page) {
   const status = caught ? 'CAUGHT' : seen ? 'MET, NOT CAUGHT YET' : 'NOT MET YET'
   if (seen) {
     const name = elName(s)
-    const tail = '   ' + (s.legend ? 'LEGEND' : RARITY[rarityOf(id)].name)
-    const w = 24 + name.length * 8 + tail.length * 8
-    const x = CX - w / 2
-    drawElDots(x, 194, s, 10)
-    mkText(x + 22, 190, w - 22, 20, 15, caught ? GREEN : seen ? GOLD : DIM, align.LEFT, name + tail)
+    const tail = '  ·  ' + BOOK_RARITY[bookRarity(id)].name
+    const line = name + tail
+    const dotsW = s.el2 ? 23 : 10 // one dot, or two with a 3 px gap
+    const lineW = Math.ceil(textW(line, 15))
+    const x = CX - (dotsW + 8 + lineW) / 2
+    drawElDots(x, 195, s, 10)
+    // a roomy box (never wraps, so the rarity can't be clipped); the text starts at x
+    mkText(x + dotsW + 8, 190, Math.min(W - 40, lineW + 60), 20, 15, caught ? GREEN : seen ? GOLD : DIM, align.LEFT, line)
   } else {
     mkText(30, 190, W - 60, 20, 15, DIM, align.CENTER_H, status)
   }
   mkText(30, 210, W - 60, 22, 15, GOLD, align.CENTER_H, 'WHERE TO FIND IT')
   mkText(BOOK_BOX.x, BOOK_BOX.y, BOOK_BOX.w, BOOK_BOX.h, pageTextSize(), WHITE, align.CENTER_H, findText(id))
   mkText(30, 390, W - 60, 22, 14, DIM, align.CENTER_H, 'tap anywhere to close')
-  addTap(0, 0, W, H, () => gotoBack('book', page))
+  addTap(0, 0, W, H, closeBookInfo)
+}
+// the creature page sits on top of the grid (the grid stays as it was, nothing rebuilt)
+function openBookInfo(id, page) {
+  if (screen.name !== 'book' || screen.infoLayer) return
+  const layer = { w0: screen.ws.length - 1, p0: screen.poss.length, t0: screen.taps.length }
+  screen.infoLayer = layer
+  buildBookPage(id, page)
+  raiseTouchLayer()
+}
+function closeBookInfo() {
+  const layer = screen.infoLayer
+  if (!layer) return
+  screen.infoLayer = null
+  const gone = screen.ws.splice(layer.w0, screen.ws.length - layer.w0 - 1)
+  clearWidgets(gone)
+  screen.poss.length = layer.p0
+  screen.taps.length = layer.t0
+}
+
+// ---------- shop: the SHOP / BAG screen (gold coin on the den = SHOP, swipe left = BAG) ----------
+// One screen, two tabs; 4 rows per page on pnl_row; only the active tab and page are
+// built. The confirm panel and the Wristling picker are lazy overlays built once.
+const SHOP_ROW_Y = 50
+const SHOP_ROW_H = 76
+const SHOP_ROWS_PER_PAGE = 4
+
+function bagOwned() {
+  return SHOP_ITEMS.filter((it) => {
+    if (it.kind === 'berry') return (st.berries[it.id] || 0) > 0
+    if (it.kind === 'charm') return st.charms > 0
+    return bagCount(it.id) > 0
+  })
+}
+function bagCountOf(it) {
+  if (it.kind === 'berry') return st.berries[it.id] || 0
+  if (it.kind === 'charm') return st.charms
+  return bagCount(it.id)
+}
+// icon widget source for a shop item (existing item art for berries and charm, ui art for the rest)
+function itemSrc(it) {
+  return it.icon
+}
+function itemArtKey(it) {
+  return it.icon.indexOf('ui/') === 0 ? it.icon.slice(3) : null
+}
+function drawItemIcon(it, x, y) {
+  const key = itemArtKey(it)
+  if (key) return mkArt(x, y, key.replace('.png', ''))
+  return mkImg(x, y, it.icon)
+}
+
+function buildShop(arg) {
+  const u = screen.ui
+  const tab = arg && arg.tab === 'bag' ? 'bag' : 'shop'
+  const shop = syncShop()
+  shop.seenDay = dayKey(now()) // the den's shop badge goes quiet once the shop has been opened
+  const list = tab === 'shop' ? dailyStock().map(shopItem) : bagOwned()
+  const pages = Math.max(1, Math.ceil(list.length / SHOP_ROWS_PER_PAGE))
+  const page = clamp((arg && arg.page) || 0, 0, pages - 1)
+  screen.page = page
+  screen.pages = pages
+  screen.tab = tab
+  u.tab = tab
+  u.qty = {} // x1 / x5 choice per berry row
+  u.rows = []
+  // header: SHOP / BAG chips, gold balance chip
+  const tabs = [['shop', 'SHOP'], ['bag', 'BAG']]
+  tabs.forEach(([t, label], i) => {
+    const x = 28 + i * 108
+    mkArt(x, 8, 'pnl_chip_s')
+    mkTextS(x, 8, 104, 32, 16, t === tab ? GOLD : LILAC, align.CENTER_H, label)
+    if (t === tab) mkRect(x + 16, 41, 72, 3, GOLD, 1)
+    addTap(x, 6, 104, 38, () => { if (t !== tab) goto('shop', { tab: t, page: 0 }, t === 'bag' ? 1 : -1) })
+  })
+  mkArt(258, 8, 'pnl_chip_s')
+  mkTextS(258, 8, 104, 32, 15, GOLD, align.CENTER_H, 'GOLD ' + fmt(st.gold || 0))
+  // pager line and BACK share the same place on every page
+  if (pages > 1) mkText(30, 352, W - 60, 18, 12, DIM, align.CENTER_H, 'swipe for more  ·  ' + (page + 1) + ' / ' + pages)
+  mkArtButton(120, 380, 'btn_back_s', () => gotoBack('den'))
+
+  if (!list.length) {
+    mkTextS(34, 160, W - 68, 60, 17, LILAC, align.CENTER_H, tab === 'bag' ? 'Your BAG is empty.\nBuy items in the SHOP.' : 'Sold out today!')
+    return
+  }
+  const slice = list.slice(page * SHOP_ROWS_PER_PAGE, page * SHOP_ROWS_PER_PAGE + SHOP_ROWS_PER_PAGE)
+  slice.forEach((it, i) => {
+    const y = SHOP_ROW_Y + i * SHOP_ROW_H
+    mkArt(28, y, 'pnl_row')
+    drawItemIcon(it, 38, y + 12)
+    mkTextS(92, y + 4, 140, 26, 18, WHITE, align.LEFT, it.name)
+    mkText(92, y + 29, 150, 18, 12, LILAC, align.LEFT, it.sub)
+    if (tab === 'shop') buildShopRow(u, it, y)
+    else buildBagRow(u, it, y)
+  })
+}
+
+function buildShopRow(u, it, y) {
+  const left = shopLeft(it)
+  const qty = it.kind === 'berry' ? (u.qty[it.id] || 1) : 1
+  const price = mkTextS(218, y + 3, 128, 24, 17, left > 0 ? GOLD : DIM, align.RIGHT, left > 0 ? String(it.price * qty) + ' G' : 'SOLD OUT')
+  mkText(218, y + 25, 128, 16, 11, left > 0 ? LILAC : DIM, align.RIGHT, left > 0 ? left + ' left today' : 'back tomorrow')
+  const row = { it, price }
+  if (it.kind === 'berry' && left > 0) {
+    const c1 = mkRect(250, y + 44, 40, 22, qty === 1 ? GOLD : 0x4a4466, 11)
+    const t1 = mkText(250, y + 44, 40, 22, 12, qty === 1 ? INK : WHITE, align.CENTER_H, 'x1')
+    const c5 = mkRect(296, y + 44, 40, 22, qty === 5 ? GOLD : 0x4a4466, 11)
+    const t5 = mkText(296, y + 44, 40, 22, 12, qty === 5 ? INK : WHITE, align.CENTER_H, 'x5')
+    row.c1 = c1
+    row.t1 = t1
+    row.c5 = c5
+    row.t5 = t5
+    const setQty = (q) => {
+      u.qty[it.id] = q
+      const on = q === 1
+      setRect(c1, { color: on ? GOLD : 0x4a4466 })
+      setTextColor(t1, on ? INK : WHITE)
+      setRect(c5, { color: on ? 0x4a4466 : GOLD })
+      setTextColor(t5, on ? WHITE : INK)
+      setText(price, shopLeft(it) > 0 ? String(it.price * q) + ' G' : 'SOLD OUT')
+    }
+    addTap(250, y + 40, 42, 30, () => setQty(1))
+    addTap(294, y + 40, 42, 30, () => setQty(5))
+  }
+  addTap(28, y, 220, 72, () => startBuy(it, it.kind === 'berry' ? (u.qty[it.id] || 1) : 1))
+  u.rows.push(row)
+}
+
+// tapping a row on the BAG tab: berries and treats feed the lead at once; tools open the picker
+function buildBagRow(u, it, y) {
+  const n = bagCountOf(it)
+  mkTextS(262, y + 4, 84, 26, 17, WHITE, align.RIGHT, 'x' + n)
+  if (it.kind === 'berry' || it.kind === 'treat') {
+    mkRect(292, y + 42, 54, 22, 0x4a4466, 11)
+    mkText(292, y + 42, 54, 22, 12, LILAC, align.CENTER_H, 'PICK')
+    addTap(288, y + 38, 62, 30, () => openWristPicker(it, 'feed'))
+    addTap(28, y, 258, 72, () => useBagFeed(it, leadMon()))
+  } else {
+    addTap(28, y, 334, 72, () => bagUse(it))
+  }
+}
+
+// startBuy: opens the lazy confirm panel (tap BUY to pay, CANCEL or outside to close)
+function startBuy(it, qty) {
+  const u = screen.ui
+  if (shopLeft(it) < qty) {
+    if (it.kind === 'berry' && qty > 1 && shopLeft(it) > 0) return toast('Only ' + shopLeft(it) + ' left today: buy x1 or fewer', GOLD)
+    return toast(it.name + ' is sold out for today', GOLD)
+  }
+  if (!u.confirm) {
+    buildShopConfirmOverlay()
+    raiseTouchLayer()
+  }
+  const o = u.confirm
+  const cost = it.price * qty
+  setSrc(o.icon, itemSrc(it))
+  setText(o.name, it.name + (qty > 1 ? '  x' + qty : ''))
+  o.afford = (st.gold || 0) >= cost
+  setText(o.line, o.afford ? 'Buy for ' + cost + ' gold?\nYou have ' + fmt(st.gold || 0) + ' gold.' : 'Costs ' + cost + ' gold.\nYou only have ' + fmt(st.gold || 0) + '.')
+  setTextColor(o.line, o.afford ? LILAC : RED)
+  setText(o.buyLabel, o.afford ? 'BUY' : 'NEED GOLD')
+  setTextColor(o.buyLabel, o.afford ? WHITE : 0xffb0b0)
+  setRect(o.buyBg, { color: o.afford ? 0x3fbf5a : 0x4a4466 })
+  o.item = it
+  o.qty = qty
+  o.ws.forEach((w) => setVisible(w, true))
+  o.open = true
+}
+
+// lazy confirm overlay (built the first time a row is tapped; same pattern as the Book filter)
+function buildShopConfirmOverlay() {
+  const ui = screen.ui
+  const o = (ui.confirm = { ws: [], open: false, item: null, qty: 1, afford: false })
+  const add = (w) => {
+    o.ws.push(w)
+    return w
+  }
+  add(mkRect(0, 0, W, H, INK, 0))
+  add(mkArt(20, 20, 'pnl_big'))
+  add(mkTextS(30, 34, W - 60, 30, 24, GOLD, align.CENTER_H, 'CONFIRM'))
+  o.icon = add(mkImg(CX - 24, 82, itemSrc(SHOP_ITEMS[0])))
+  o.name = add(mkTextS(40, 142, W - 80, 32, 22, WHITE, align.CENTER_H, ''))
+  o.line = add(mkTextS(50, 184, W - 100, 56, 16, LILAC, align.CENTER_H, ''))
+  o.buyBg = add(mkRect(44, 286, 140, 46, 0x3fbf5a, 14))
+  o.buyLabel = add(mkText(44, 286, 140, 46, 19, WHITE, align.CENTER_H, 'BUY'))
+  add(mkRect(206, 286, 140, 46, 0x4a4466, 14))
+  add(mkText(206, 286, 140, 46, 19, WHITE, align.CENTER_H, 'CANCEL'))
+  add(mkText(30, 394, W - 60, 18, 13, DIM, align.CENTER_H, 'tap outside to cancel'))
+  o.ws.forEach((w) => setVisible(w, false))
+}
+function closeShopConfirm() {
+  const o = screen.ui.confirm
+  if (!o) return
+  o.ws.forEach((w) => setVisible(w, false))
+  o.open = false
+}
+function shopConfirmTap(x, y) {
+  const o = screen.ui.confirm
+  if (!o || !o.open) return
+  if (x >= 44 && x < 184 && y >= 286 && y < 332) {
+    doBuy(o.item, o.qty)
+    return
+  }
+  if (x >= 206 && x < 346 && y >= 286 && y < 332) {
+    closeShopConfirm()
+    return
+  }
+  if (x < 20 || x >= W - 20 || y < 20 || y >= H - 20) closeShopConfirm()
+}
+function doBuy(it, qty) {
+  const cost = it.price * qty
+  // close the panel first so the toast is not hidden behind it
+  if ((st.gold || 0) < cost) { closeShopConfirm(); return toast('Not enough gold: win battles and claim goals', RED) }
+  if (shopLeft(it) < qty) { closeShopConfirm(); return toast(it.name + ': only ' + shopLeft(it) + ' left today', GOLD) }
+  if (it.kind !== 'berry' && it.kind !== 'charm' && bagCount(it.id) + qty > BAG_CAP) { closeShopConfirm(); return toast('Your bag is full of ' + it.name, GOLD) }
+  st.gold -= cost
+  const s = syncShop()
+  s.bought[it.id] = (s.bought[it.id] || 0) + qty
+  if (it.kind === 'berry') st.berries[it.id] = (st.berries[it.id] || 0) + qty
+  else if (it.kind === 'charm') st.charms += qty
+  else bagAdd(it.id, qty)
+  buzz('mid', 'other')
+  shopRefresh('+' + qty + ' ' + it.name + '   -' + cost + ' gold', GOLD)
+}
+
+// save and rebuild the same tab/page in place (no slide), then show a toast
+function shopRefresh(msg, color) {
+  const tab = screen.tab
+  const page = screen.page
+  save()
+  goto('shop', { tab, page }, 0)
+  if (msg) toast(msg, color || GOLD)
+}
+
+// use one item from the BAG tab
+function bagUse(it) {
+  if (bagCountOf(it) <= 0) return
+  if (it.kind === 'charm') return toast('Charms are used when you press CATCH in a battle', GOLD)
+  if (it.id === 'lure') {
+    if (lureActive()) return toast('A Lure is already working: ' + Math.max(1, Math.ceil((st.lureUntil - now()) / 60000)) + ' min left', GOLD)
+    if (!bagTake('lure', 1)) return
+    st.lureUntil = now() + LURE_MS
+    buzz('mid', 'other')
+    return shopRefresh('Lure set: rares x' + LURE_RARE_MULT + ' for ' + Math.round(LURE_MS / 60000) + ' min', GOLD)
+  }
+  if (it.id === 'incubator') {
+    if (!st.egg) return toast('No egg to incubate: walk ' + fmt(EGG_FIND_STEPS) + ' steps in a day to find one', GOLD)
+    if (st.egg.inc) return toast('Your egg is already in the incubator', GOLD)
+    if (!bagTake('incubator', 1)) return
+    st.egg.inc = true
+    if (st.egg.steps > eggGoal()) st.egg.steps = eggGoal()
+    buzz('mid', 'other')
+    return shopRefresh('Incubator: the egg now hatches at ' + fmt(eggGoal()) + ' steps', GOLD)
+  }
+  if (it.id === 'xpcandy') {
+    if (xpCandyLeft() <= 0) return toast('XP Candy limit reached: ' + XP_CANDY_PER_DAY + ' a day', GOLD)
+    const can = teamOrder().filter((m) => m.lv < MAX_LV)
+    if (!can.length) return toast('Everyone is already Lv ' + MAX_LV, GOLD)
+    return openWristPicker(it, 'xpcandy')
+  }
+  if (it.id === 'herb') {
+    if (!st.mons.some((m) => m.ko)) return toast('No worn-out Wristlings: REST on the den heals for free', GOLD)
+    return openWristPicker(it, 'herb')
+  }
+}
+
+// feed one berry or treat to a chosen Wristling from the BAG tab
+function useBagFeed(it, m) {
+  if (!m) return
+  const res = feedMon(m, it, it.kind === 'berry' ? 'berry' : 'treat')
+  if (res === 'none') return shopRefresh()
+  if (res === 'full') return toast(SPECIES[m.sp].name + ' is full!', ORANGE)
+  let msg = SPECIES[m.sp].name + (res === 'fav' ? ' loves its favourite!' : ' ate the ' + it.name + (it.xp ? '  +' + it.xp + ' XP' : ''))
+  if (st.pendingEvo.indexOf(m.id) >= 0) msg += '  ·  ready to evolve!'
+  if (res === 'fav') buzz('strong', 'other')
+  else buzz('light', 'other')
+  shopRefresh(msg, res === 'fav' ? PINK : GOLD)
+}
+
+// --- Wristling picker overlay (reusable: feed someone else, XP Candy, Revive Herb) ---
+const PICK_ROW_Y = 84
+const PICK_ROW_H = 76
+const PICK_ROWS = 3
+
+function buildWristPickerOverlay() {
+  const ui = screen.ui
+  const o = (ui.picker = { ws: [], open: false, rows: [], mode: '', item: null, list: [], page: 0, pages: 1 })
+  const add = (w) => {
+    o.ws.push(w)
+    return w
+  }
+  add(mkRect(0, 0, W, H, INK, 0))
+  add(mkArt(20, 20, 'pnl_big'))
+  add(mkTextS(30, 28, W - 60, 30, 23, GOLD, align.CENTER_H, 'PICK A WRISTLING'))
+  o.sub = add(mkText(30, 58, W - 60, 20, 13, LILAC, align.CENTER_H, ''))
+  for (let i = 0; i < PICK_ROWS; i++) {
+    const y = PICK_ROW_Y + i * PICK_ROW_H
+    const row = { y }
+    row.bg = add(mkArt(28, y, 'pnl_row'))
+    row.img = add(mkImg(38, y + 4, 'mon/' + STARTERS[0] + '_s.png'))
+    row.name = add(mkTextS(108, y + 4, 150, 28, 18, WHITE, align.LEFT, ''))
+    row.lv = add(mkText(238, y + 4, 108, 28, 15, LILAC, align.RIGHT, ''))
+    row.info = add(mkText(108, y + 32, 238, 26, 13, LILAC, align.LEFT, ''))
+    o.rows.push(row)
+  }
+  add(mkArt(50, 312, 'btn_prev'))
+  o.pager = add(mkTextS(130, 312, 130, 50, 18, LILAC, align.CENTER_H, ''))
+  add(mkArt(260, 312, 'btn_next'))
+  add(mkArt(95, 372, 'btn_back'))
+  o.ws.forEach((w) => setVisible(w, false))
+}
+
+function openWristPicker(it, mode) {
+  const u = screen.ui
+  if (!u.picker) {
+    buildWristPickerOverlay()
+    raiseTouchLayer()
+  }
+  const o = u.picker
+  let list
+  if (mode === 'feed') list = teamOrder()
+  else if (mode === 'xpcandy') list = teamOrder().filter((m) => m.lv < MAX_LV)
+  else list = st.mons.filter((m) => m.ko).sort((a, b) => b.lv - a.lv)
+  if (!list.length) {
+    return toast(mode === 'herb' ? 'No worn-out Wristlings' : 'No one who can use it', GOLD)
+  }
+  o.mode = mode
+  o.item = it
+  o.list = list
+  o.page = 0
+  o.ws.forEach((w) => setVisible(w, true))
+  o.open = true
+  updateWristPicker()
+}
+
+function updateWristPicker() {
+  const o = screen.ui.picker
+  if (!o) return
+  const pages = Math.max(1, Math.ceil(o.list.length / PICK_ROWS))
+  o.pages = pages
+  o.page = clamp(o.page, 0, pages - 1)
+  let sub = ''
+  if (o.mode === 'feed') sub = 'Feed ' + o.item.name + ' to...'
+  else if (o.mode === 'xpcandy') sub = '+' + XP_CANDY_XP + ' XP  ·  ' + xpCandyLeft() + ' left today'
+  else if (o.mode === 'herb') sub = 'Revive a worn-out Wristling'
+  setText(o.sub, sub)
+  setText(o.pager, (o.page + 1) + ' / ' + pages)
+  for (let i = 0; i < PICK_ROWS; i++) {
+    const row = o.rows[i]
+    const m = o.list[o.page * PICK_ROWS + i]
+    if (!m) {
+      ;[row.bg, row.img, row.name, row.lv, row.info].forEach((w) => setVisible(w, false))
+      continue
+    }
+    const s = SPECIES[m.sp]
+    const mx = maxHp(m)
+    ;[row.bg, row.img, row.name, row.lv, row.info].forEach((w) => setVisible(w, true))
+    setSrc(row.img, 'mon/' + m.sp + '_s.png')
+    setText(row.name, s.name)
+    setText(row.lv, 'Lv ' + m.lv)
+    let info
+    if (o.mode === 'feed') info = 'HP ' + hpShown(m.hp) + '/' + mx + '   FOOD ' + Math.round(m.full) + '   JOY ' + Math.round(m.joy)
+    else if (o.mode === 'xpcandy') info = 'XP ' + (m.lv >= MAX_LV ? 'MAX' : Math.floor((m.xp / xpNext(m.lv)) * 100) + '%') + '   HP ' + hpShown(m.hp) + '/' + mx
+    else info = 'WORN OUT   HP ' + hpShown(m.hp) + '/' + mx
+    setText(row.info, info)
+    setTextColor(row.info, o.mode === 'herb' ? RED : LILAC)
+  }
+}
+
+function closeWristPicker() {
+  const o = screen.ui.picker
+  if (!o) return
+  o.ws.forEach((w) => setVisible(w, false))
+  o.open = false
+}
+
+function wristPickTap(x, y) {
+  const o = screen.ui.picker
+  if (!o || !o.open) return
+  for (let i = 0; i < PICK_ROWS; i++) {
+    const ry = o.rows[i].y
+    if (x >= 28 && x < 362 && y >= ry && y < ry + 72) {
+      const m = o.list[o.page * PICK_ROWS + i]
+      if (m) pickWrist(m)
+      return
+    }
+  }
+  if (y >= 312 && y < 362) {
+    if (x >= 50 && x < 130 && o.pages > 1) { o.page = (o.page + o.pages - 1) % o.pages; updateWristPicker(); return }
+    if (x >= 260 && x < 340 && o.pages > 1) { o.page = (o.page + 1) % o.pages; updateWristPicker(); return }
+  }
+  if (x >= 95 && x < 295 && y >= 372 && y < 422) { closeWristPicker(); return }
+  if (x < 20 || x >= W - 20 || y < 20 || y >= H - 20) closeWristPicker()
+}
+
+function pickWrist(m) {
+  const o = screen.ui.picker
+  if (!o) return
+  const mode = o.mode
+  const it = o.item
+  closeWristPicker()
+  if (mode === 'feed') return useBagFeed(it, m)
+  const s = SPECIES[m.sp]
+  if (mode === 'xpcandy') {
+    if (bagCount('xpcandy') <= 0) return shopRefresh()
+    if (xpCandyLeft() <= 0) return toast('XP Candy limit reached: ' + XP_CANDY_PER_DAY + ' a day', GOLD)
+    bagTake('xpcandy', 1)
+    useXpCandy()
+    const before = m.lv
+    gainXp(m, XP_CANDY_XP)
+    buzz('mid', 'other')
+    return shopRefresh(s.name + ' +' + XP_CANDY_XP + ' XP' + (m.lv > before ? '  ·  Lv ' + m.lv : '') + '  (' + xpCandyLeft() + ' left today)', GOLD)
+  }
+  if (mode === 'herb') {
+    if (bagCount('herb') <= 0) return shopRefresh()
+    if (!m.ko) return toast(s.name + ' is not worn out', GOLD)
+    bagTake('herb', 1)
+    m.ko = false
+    const mx = maxHp(m)
+    if (m.hp < mx * REVIVE_AT) m.hp = Math.ceil(mx * REVIVE_AT)
+    buzz('strong', 'other')
+    return shopRefresh(s.name + ' is back on its feet!', GREEN)
+  }
 }
 
 // ---------- settings (swipe up on the den) ----------
+// Two pages of thin rows (pnl_row_s), swipe left or right (or tap the dots).
 const SETTING_ROWS = [
+  { key: 'compassDial', label: 'Compass dial', sub: 'shows where you face', cat: 'other' },
   { key: 'vibBattle', label: 'Battle vibration', sub: 'hits and knockouts', cat: 'battle' },
   { key: 'vibCatch', label: 'Catch vibration', sub: 'countdown and wobbles', cat: 'catch' },
   { key: 'vibOther', label: 'Other vibration', sub: 'taps, feeding, evolving', cat: 'other' }
 ]
+// Page 1: How to play, Compass dial, Battle vibration.
+// Page 2: Catch vibration, Other vibration, Reset game.
+const SETTING_GUIDE = { type: 'guide', label: 'How to play', sub: 'opens the guide' }
+const SETTING_RESET = { type: 'reset', label: 'Reset game', sub: 'erases every Wristling' }
+function settingRow(key) {
+  for (const r of SETTING_ROWS) if (r.key === key) return r
+  return null
+}
+function settingPages() {
+  return [
+    [SETTING_GUIDE, settingRow('compassDial'), settingRow('vibBattle')],
+    [settingRow('vibCatch'), settingRow('vibOther'), SETTING_RESET]
+  ]
+}
 
-function buildSettings() {
+function buildSettings(arg) {
   const u = screen.ui
+  const page = arg && arg.page ? 1 : 0
+  screen.page = page
+  screen.pages = 2
   mkArtC(2, 't_settings')
-  SETTING_ROWS.forEach((r, i) => {
-    const y = 52 + i * 76
-    mkArt(28, y, 'pnl_row')
-    mkTextS(42, y + 8, 200, 30, 20, WHITE, align.LEFT, r.label)
-    mkText(42, y + 38, 200, 24, 15, LILAC, align.LEFT, r.sub)
+  const rows = settingPages()[page]
+  rows.forEach((r, i) => {
+    const y = 64 + i * 64
+    mkArt(28, y, 'pnl_row_s')
+    if (r.type === 'guide') {
+      mkTextS(42, y + 5, 220, 26, 19, WHITE, align.LEFT, r.label)
+      mkText(42, y + 29, 220, 20, 13, LILAC, align.LEFT, r.sub)
+      mkTextS(308, y, 40, 56, 24, GOLD, align.CENTER_H, '>')
+      addTap(28, y, 334, 56, () => goto('guide', 0, 1))
+      return
+    }
+    if (r.type === 'reset') {
+      // full reset, like Tap Quest: the first tap asks SURE?, a second tap within
+      // RESET_CONFIRM_MS erases the whole game (your settings are kept)
+      u.resetLabel = mkTextS(42, y + 5, 210, 26, 19, RED, align.LEFT, r.label)
+      u.resetSub = mkText(42, y + 29, 210, 20, 13, LILAC, align.LEFT, r.sub)
+      u.confirmUntil = 0
+      u.reset = mkArtButton(258, y + 6, 'btn_reset', () => {
+        const t = now()
+        if (!u.confirmUntil || t > u.confirmUntil) {
+          u.confirmUntil = t + RESET_CONFIRM_MS
+          setArtButton(u.reset, true, 'btn_sure')
+          setText(u.resetLabel, 'TAP AGAIN!')
+          setText(u.resetSub, 'to erase everything')
+          return
+        }
+        resetGame()
+      })
+      return
+    }
+    mkTextS(42, y + 5, 210, 26, 19, WHITE, align.LEFT, r.label)
+    mkText(42, y + 29, 210, 20, 13, LILAC, align.LEFT, r.sub)
     const on = st.settings[r.key] !== false
-    mkArtButton(258, y + 14, on ? 'tgl_on' : 'tgl_off', () => {
+    mkArtButton(258, y + 6, on ? 'tgl_on' : 'tgl_off', () => {
       st.settings[r.key] = !on
       save()
-      goto('settings', undefined, 1)
+      goto('settings', { page }, 0)
       // a little buzz so you feel it is back on
       if (!on) buzz('mid', r.cat)
     })
   })
-  // full reset, like Tap Quest: the first tap asks SURE?, a second tap within
-  // RESET_CONFIRM_MS erases the whole game (your vibration choices are kept)
-  const y = 52 + SETTING_ROWS.length * 76
-  mkArt(28, y, 'pnl_row')
-  u.resetLabel = mkTextS(42, y + 8, 210, 30, 20, RED, align.LEFT, 'Reset game')
-  u.resetSub = mkText(42, y + 38, 210, 24, 15, LILAC, align.LEFT, 'erases every Wristling')
-  u.confirmUntil = 0
-  u.reset = mkArtButton(258, y + 14, 'btn_reset', () => {
-    const t = now()
-    if (!u.confirmUntil || t > u.confirmUntil) {
-      u.confirmUntil = t + RESET_CONFIRM_MS
-      setArtButton(u.reset, true, 'btn_sure')
-      setText(u.resetLabel, 'TAP AGAIN!')
-      setText(u.resetSub, 'to erase everything')
-      return
-    }
-    resetGame()
-  })
+  // page dots (the same on both pages); tap or swipe to change page
+  for (let i = 0; i < 2; i++) {
+    const x = CX - 16 + i * 22
+    mkRect(x, 268, 10, 10, i === page ? GOLD : 0x4a4466, 5)
+    addTap(x - 10, 256, 30, 34, () => { if (i !== page) goto('settings', { page: i }) })
+  }
   mkArtButton(95, 370, 'btn_back', () => home())
 }
 
@@ -3539,8 +4926,16 @@ function guidePages() {
       text:
         'Wristlings live on your wrist.\n\n' +
         'Walk to earn TRACKS. Spend a track on EXPLORE to meet a wild Wristling, then battle it, catch it, feed it and help it evolve.\n\n' +
-        'Drag up or down to scroll this guide. Swipe RIGHT to go back. In TEAM and BOOK, swipe left or right to turn pages.\n\n' +
-        'Swipe UP on the den for SETTINGS (vibrations, reset). You can also add the Wristlings widget to your watch.'
+        'Drag up or down to scroll this guide. Swipe RIGHT to go back. In the BOOK, GOALS and the SHOP / BAG, swipe left or right to turn pages.\n\n' +
+        'Swipe UP on the den for SETTINGS: this guide (How to play), the compass dial, vibrations and reset. You can also add the Wristlings widget to your watch.'
+    },
+    {
+      title: 'THE DEN',
+      text:
+        'EXPLORE spends a track to meet a wild one (DREAM! when a dream visitor waits).\n\n' +
+        'Bottom row: REST heals your party, TEAM, BOOK and TRAIN.\n\n' +
+        'Top: purple star = GOALS, gold coin = SHOP, green dial = compass (turn it on or off in SETTINGS). The green dial points the way you face.\n\n' +
+        'Tap the egg when it glows. Swipe LEFT for your BAG and treats, RIGHT for the weekly boss, UP for SETTINGS (How to play is the first row).'
     },
     {
       title: 'WALKING',
@@ -3549,14 +4944,14 @@ function guidePages() {
         'A free track every ' + FREE_TRACK_MIN + ' minutes.\n\n' +
         '1 berry every ' + fmt(STEPS_PER_BERRY) + ' steps.\n' +
         '1 charm every ' + fmt(STEPS_PER_CHARM) + ' steps.\n' +
-        'Wins can also drop a berry (' + pct(BERRY_DROP) + ') or a charm (' + pct(CHARM_DROP) + ').\n\n' +
+        'Wins pay ' + WIN_GOLD_MIN + '-' + WIN_GOLD_MAX + ' gold and can also drop a berry (' + pct(BERRY_DROP) + ') or a charm (' + pct(CHARM_DROP) + ').\n\n' +
         'Steps count from midnight, like your watch.'
     },
     {
       title: 'HEART & SLEEP',
       text:
         'TRAIN: minutes today with your pulse well above resting become XP for your LEAD (other party members get half). Each minute = ' + TRAIN_XP_BASE + ' + lead level XP, up to ' + TRAIN_XP_CAP_MIN + ' min/day.\n\n' +
-        'SLEEP: ' + GOOD_SLEEP_MIN / 60 + 'h or more fully heals the team and adds JOY. Lots of REM sleep can bring a rare DREAM VISITOR in the morning.'
+        'SLEEP: ' + GOOD_SLEEP_MIN / 60 + 'h or more fully heals the team and adds JOY. A night of ' + DREAM_SLEEP_MIN / 60 + 'h+ can bring a rare DREAM VISITOR in the morning (' + pct(DREAM_CHANCE) + ' chance; sure after ' + DREAM_PITY_NIGHTS + ' dry nights).'
     },
     {
       title: 'TURN ORDER',
@@ -3565,7 +4960,7 @@ function guidePages() {
         '1. GUARD always goes first.\n' +
         '2. Otherwise the FASTER one goes first (SPD in its details).\n' +
         '3. Same speed: coin flip.\n\n' +
-        'Your battle panel says FIRST or SECOND.\n' +
+        'Your battle panel says FIRST or SECOND (SAME SPD if tied).\n' +
         'If your first hit knocks it out, it never attacks.\n' +
         'SWAP and failed CATCH: the enemy attacks. RUN always works.'
     },
@@ -3573,7 +4968,7 @@ function guidePages() {
       title: 'BATTLE SCREEN',
       text:
         'Top: the wild one. Middle: yours, with FIRST / SECOND.\n\n' +
-        'TAP A PANEL to compare HP, ATK, DEF and SPD (green = better). A wild one shows its stats once you have caught that species.\n\n' +
+        'TAP THE WILD ONE to compare HP, ATK, DEF and SPD (green = better); it shows its stats once you have caught that species. TAP YOURS to see its moves in detail.\n\n' +
         'Move buttons say STRONG / WEAK.'
     },
     {
@@ -3615,18 +5010,20 @@ function guidePages() {
     {
       title: 'TEAM',
       text:
-        'Up to ' + PARTY_MAX + ' fight in your PARTY; the LEAD goes first. Set them in TEAM.\n\n' +
+        'Up to ' + PARTY_MAX + ' fight in your PARTY; the LEAD goes first. TEAM has 3 saved parties (tap the tabs) and 3 slots: + adds a caught one from your Book; ALL lists everyone.\n\n' +
         'Win: the one that won gets full XP, other standing party members half.\n\n' +
         'Worn out? The next one jumps in. A worn-out one cannot fight until it is back to ' + pct(REVIVE_AT) + ' HP.\n' +
-        'Out of battle they heal ' + pct(HP_REGEN_PER_MIN * 60) + ' of HP an hour.\n\n' +
-        'Extras can be RELEASED from their details for 1 berry (your Book keeps them).'
+        'Out of battle they heal ' + pct(HP_REGEN_PER_MIN * 60) + ' of HP an hour. Tap REST on the den (free, ' + (REST_COOLDOWN_MS / 3600000) + 'h cooldown) to heal your party by ' + pct(DEN_REST_HEAL) + ' of max HP and revive worn-out ones.\n\n' +
+        'Extras can be RELEASED from their details for 1 berry and ' + RELEASE_GOLD + ' gold (your Book keeps them).'
     },
     {
       title: 'CARE',
       text:
-        'FOOD drops ' + FULL_DECAY_PER_HOUR + ' an hour for your PARTY (benched ones do not get hungry). Below ' + HUNGRY_BELOW + ' = HUNGRY: -' + pct(MOOD_EFFECT) + ' power.\n' +
+        'FOOD drops ' + FULL_DECAY_PER_HOUR + ' an hour for your active PARTY (the rest, in other saved parties or on the bench, do not get hungry). Below ' + HUNGRY_BELOW + ' = HUNGRY: -' + pct(MOOD_EFFECT) + ' power.\n' +
         'JOY ' + HAPPY_FROM + '+ = HAPPY: +' + pct(MOOD_EFFECT) + ' power.\n\n' +
-        'Each species has a FAVOURITE berry: +' + FAV_FULL_BONUS + ' food, +' + FAV_JOY_BONUS + ' joy extra. Feeding also heals ' + pct(FEED_HEAL) + ' HP (even when FOOD is full).'
+        'Each species has a FAVOURITE berry: +' + FAV_FULL_BONUS + ' food, +' + FAV_JOY_BONUS + ' joy extra (berries only). Feeding also heals ' + pct(FEED_HEAL) + ' HP (even when FOOD is full).\n\n' +
+        'TREATS are extra: the FEED screen (swipe for the TREATS page) or a tap in the BAG feeds them. ' +
+        TREATS.map((t) => t.name + ': ' + treatSub(t)).join('; ') + '.'
     },
     {
       title: 'EVOLVING',
@@ -3646,7 +5043,7 @@ function guidePages() {
     },
     {
       title: 'RARE ONES',
-      text: 'Each RARE one comes only at its moment:\n' + RARES.map((r) => '- ' + r.guide).join('\n') + '\n- a night of lots of REM sleep\nThen in ' + pct(Math.min(...RARES.map((r) => r.chance))) + ' - ' + pct(Math.max(...RARES.map((r) => r.chance))) + ' of explores.'
+      text: 'Each RARE one comes only at its moment:\n' + RARES.map((r) => '- ' + r.guide).join('\n') + '\nThen in ' + pct(Math.min(...RARES.map((r) => r.chance))) + ' - ' + pct(Math.max(...RARES.map((r) => r.chance))) + ' of explores.\n\nDREAM VISITOR: ' + DREAM_SLEEP_MIN / 60 + 'h+ sleep, ' + pct(DREAM_CHANCE) + ' each morning.'
     },
     {
       title: 'LEGENDS',
@@ -3662,7 +5059,7 @@ function guidePages() {
       text:
         'Walk ' + fmt(EGG_FIND_STEPS) + ' steps in a day to find an EGG (one a day). It sits next to your lead on the den.\n\n' +
         'It hatches after you walk ' + fmt(EGG_HATCH_STEPS) + ' more steps: tap it when it glows. Usually it is one you have not caught yet. Rare and seasonal ones never hatch.\n\n' +
-        'Eggs won while you carry one wait their turn.'
+        'Eggs won while you carry one wait their turn. An INCUBATOR from the shop halves the steps for the egg you carry.'
     },
     {
       title: 'BOOK REWARDS',
@@ -3672,10 +5069,25 @@ function guidePages() {
         'A BADGE for each of the ' + BADGES.length + ' categories you complete: ' + BADGE_CHARMS + ' charms, ' + BADGE_GOLD + ' gold. See the last book page.'
     },
     {
+      title: 'GOALS & BADGES',
+      text:
+        'Purple star on the den = GOALS. Daily resets at midnight; weekly on Monday. Finish one, then tap it to claim its charms, berries or gold.\n\n' +
+        'Daily: ' + DAILY_GOALS.map((g) => g.text).join('; ') + '.\n' +
+        'Weekly: ' + WEEKLY_GOALS.map((g) => g.text).join('; ') + '.\n\n' +
+        'BADGES (third tab) track wins, catches, water types, steps and claimed goals.'
+    },
+    {
       title: 'WEEKLY BOSS',
       text:
         'Swipe RIGHT on the den. A new boss every Monday, starting at Lv ' + BOSS_MIN_LV + '. It gains a level for every ' + fmt(BOSS_STEPS_PER_LV) + ' steps you walk that week: fight it early, or walk more for a bigger reward.\n\n' +
-        'It has ' + Math.round((BOSS_HP_MULT - 1) * 100) + '% more HP and cannot be caught. Beat it once a week for charms, Gold Berries, and an EGG from Lv ' + BOSS_EGG_LV + '.'
+        'It has ' + Math.round((BOSS_HP_MULT - 1) * 100) + '% more HP and cannot be caught. Beat it once a week for charms, Gold Berries, ' + BOSS_GOLD + ' gold, and an EGG from Lv ' + BOSS_EGG_LV + '.'
+    },
+    {
+      title: 'SHOP & BAG',
+      text:
+        'GOLD comes from wins (' + WIN_GOLD_MIN + '-' + WIN_GOLD_MAX + '), daily goals (' + DAILY_GOALS.map((g) => g.reward.gold).join('/') + '), the weekly boss (' + BOSS_GOLD + ') and releasing Wristlings (' + RELEASE_GOLD + ').\n\n' +
+        'Gold coin on the den = SHOP. Swipe LEFT on the den = BAG. Red Berry and Charm are always in stock; the other ' + (dailyStock().length - 2) + ' change daily. Buying asks to confirm; x1 / x5 for berries.\n\n' +
+        'BAG: tap a berry or treat to feed your lead, or PICK for someone else. Lure: rares x' + LURE_RARE_MULT + ' for ' + Math.round(LURE_MS / 60000) + ' min. XP Candy: +' + XP_CANDY_XP + ' XP (' + XP_CANDY_PER_DAY + '/day). Revive Herb cures a worn-out one. Incubator halves the egg steps.'
     },
     {
       title: 'TIPS',
@@ -3685,7 +5097,8 @@ function guidePages() {
         '- Finish enemies before they use BREATHER (they do below ' + pct(AI_REST_BELOW) + ' HP).\n' +
         '- HAPPY vs HUNGRY is a ' + pct(MOOD_EFFECT * 2) + ' swing: keep everyone fed.\n' +
         '- Save charms for species you do not have yet.\n' +
-        '- In the BOOK, tap any creature to see where to find it.'
+        '- In the BOOK, tap any creature to see where to find it.\n' +
+        '- In the BOOK, tap the FILTER line to filter by element, rarity, caught or missing.'
     }
   ]
 }
@@ -3874,7 +5287,8 @@ function buildGuide() {
   g.track = mkRect(W - 12, viewY + 4, 4, viewH - 8, INK, 2)
   g.thumb = mkRect(W - 12, viewY + 4, 4, viewH - 8, GOLD, 2)
   mkRect(0, viewY + viewH, W, H - (viewY + viewH), BG, 0)
-  mkArtButton(Math.round(CX - artSize('btn_back_s')[0] / 2), 374, 'btn_back_s', () => gotoBack('den'))
+  // opened from SETTINGS (How to play), so BACK returns there
+  mkArtButton(Math.round(CX - artSize('btn_back_s')[0] / 2), 374, 'btn_back_s', () => gotoBack('settings', { page: 0 }))
 
   updateGuideThumb(g)
 }
@@ -3892,6 +5306,8 @@ const SCREENS = {
   feed: buildFeed,
   book: buildBook,
   guide: buildGuide,
+  goals: buildGoals,
+  shop: buildShop,
   settings: buildSettings,
   boss: buildBoss
 }
@@ -3971,6 +5387,8 @@ function onUp(e) {
 }
 function fireTap(x, y) {
   if (slide) return
+  // the short den REST nap ignores taps until it finishes
+  if (screen.name === 'den' && screen.ui.resting) return
   // the battle stats overlay: any tap closes it
   if (screen.name === 'battle' && screen.ui.stats && screen.ui.stats.open) {
     closeStats()
@@ -3979,6 +5397,20 @@ function fireTap(x, y) {
   // move details overlay (detail screen): any tap closes it
   if (screen.ui.moveInfo && screen.ui.moveInfo.open) {
     closeMoveInfo()
+    return
+  }
+  // shop overlays: the confirm panel and the Wristling picker have their own taps
+  if (screen.name === 'shop' && screen.ui.picker && screen.ui.picker.open) {
+    wristPickTap(x, y)
+    return
+  }
+  if (screen.name === 'shop' && screen.ui.confirm && screen.ui.confirm.open) {
+    shopConfirmTap(x, y)
+    return
+  }
+  // book filter overlay: its own rows/buttons, tap outside closes
+  if (screen.name === 'book' && screen.ui.filterMenu && screen.ui.filterMenu.open) {
+    bookFilterTap(x, y)
     return
   }
   // the swap menu: a row picks that Wristling, anywhere else cancels
@@ -4017,44 +5449,119 @@ function onSwipe(ev) {
   if (now() - lastDrag < 250) return true
   const n = screen.name
   if (n === 'guide') {
-    if (ev === GESTURE_RIGHT) gotoBack('den')
+    if (ev === GESTURE_RIGHT) gotoBack('settings', { page: 0 })
     else if (ev === GESTURE_UP || ev === GESTURE_LEFT) animateGuideScroll(220)
     else if (ev === GESTURE_DOWN) animateGuideScroll(-220)
     else return false
     return true
   }
   if (n === 'den') {
-    if (ev === GESTURE_LEFT) { goto('guide', 0, 1); return true }
+    if (screen.ui.resting) return true
+    if (ev === GESTURE_LEFT) { goto('shop', { tab: 'bag' }, 1); return true }
     if (ev === GESTURE_RIGHT) { goto('boss', undefined, -1); return true }
     if (ev === GESTURE_UP) { goto('settings', undefined, 1, 'y'); return true }
     return false
   }
-  if (n === 'settings' && (ev === GESTURE_RIGHT || ev === GESTURE_DOWN)) { home(); return true }
-  if (n === 'boss' && (ev === GESTURE_LEFT || ev === GESTURE_RIGHT)) { home(); return true }
-  if (n === 'book' && screen.arg && typeof screen.arg === 'object' && screen.arg.info) {
-    if (ev === GESTURE_RIGHT) gotoBack('book', screen.arg.page)
-    return ev === GESTURE_RIGHT || ev === GESTURE_LEFT
-  }
-  // Swipe left/right to flip pages in TEAM and BOOK; swipe right on page 1 goes home
-  if (n === 'team' || n === 'book') {
+  if (n === 'shop') {
+    if (screen.ui.picker && screen.ui.picker.open) return true
+    if (screen.ui.confirm && screen.ui.confirm.open) {
+      if (ev === GESTURE_RIGHT) closeShopConfirm()
+      return true
+    }
     if (ev === GESTURE_LEFT && screen.pages > 1) {
-      goto(n, (screen.page + 1) % screen.pages, 1)
+      goto('shop', { tab: screen.tab, page: (screen.page + 1) % screen.pages }, 1)
       return true
     }
     if (ev === GESTURE_RIGHT) {
-      if (screen.page > 0) goto(n, screen.page - 1, -1)
+      if (screen.page > 0) goto('shop', { tab: screen.tab, page: screen.page - 1 }, -1)
+      else gotoBack('den')
+      return true
+    }
+    return false
+  }
+  if (n === 'settings') {
+    if (ev === GESTURE_LEFT) { goto('settings', { page: (screen.page + 1) % 2 }, 1); return true }
+    if (ev === GESTURE_RIGHT) {
+      if (screen.page > 0) goto('settings', { page: screen.page - 1 }, -1)
+      else home()
+      return true
+    }
+    if (ev === GESTURE_DOWN) { home(); return true }
+    return false
+  }
+  if (n === 'goals') {
+    if (ev === GESTURE_LEFT && screen.pages > 1) { goto('goals', (screen.page + 1) % screen.pages, 1); return true }
+    if (ev === GESTURE_RIGHT) {
+      if (screen.page > 0) goto('goals', screen.page - 1, -1)
+      else gotoBack('den')
+      return true
+    }
+    return false
+  }
+  if (n === 'boss' && (ev === GESTURE_LEFT || ev === GESTURE_RIGHT)) { home(); return true }
+  if (n === 'book' && screen.ui.filterMenu && screen.ui.filterMenu.open) {
+    if (ev === GESTURE_RIGHT) closeBookFilter()
+    return true
+  }
+  if (n === 'book' && screen.infoLayer) {
+    if (ev === GESTURE_RIGHT) closeBookInfo()
+    return ev === GESTURE_RIGHT || ev === GESTURE_LEFT
+  }
+  // Swipe left/right to flip pages in the BOOK (including the team picker);
+  // swipe right on page 1 goes home, or back to TEAM from the picker
+  if (n === 'book') {
+    const pick = screen.bookPick
+    if (ev === GESTURE_LEFT && screen.pages > 1) {
+      goto('book', bookArgFor(pick, (screen.page + 1) % screen.pages), 1)
+      return true
+    }
+    if (ev === GESTURE_RIGHT) {
+      if (screen.page > 0) goto('book', bookArgFor(pick, screen.page - 1), -1)
+      else if (pick !== null && pick !== undefined) leaveTeamPicker()
       else home()
       return true
     }
     return false
   }
-  if (ev !== GESTURE_RIGHT) return false
-  if (n === 'detail') { gotoBack('team', screen.arg.page); return true }
-  if (n === 'feed') {
-    if (screen.arg && screen.arg.back === 'detail') gotoBack('detail', { id: screen.arg.id, page: screen.arg.page })
-    else home()
-    return true
+  // Swipe left/right to flip pages in the ALL list; swipe right backs out of TEAM
+  if (n === 'team') {
+    if (screen.teamAll) {
+      if (ev === GESTURE_LEFT && screen.pages > 1) {
+        goto('team', { all: true, page: (screen.page + 1) % screen.pages }, 1)
+        return true
+      }
+      if (ev === GESTURE_RIGHT) {
+        if (screen.page > 0) goto('team', { all: true, page: screen.page - 1 }, -1)
+        else gotoBack('team', undefined)
+        return true
+      }
+      return false
+    }
+    if (ev === GESTURE_RIGHT) { leaveTeam(); return true }
+    return false
   }
+  // FEED has two pages: BERRIES (0) and TREATS (1); right on BERRIES goes back
+  if (n === 'feed') {
+    const a = screen.arg || {}
+    const fp = screen.ui.fp ? 1 : 0
+    const toPage = (p, dir) => goto('feed', { id: a.id, back: a.back, from: a.from, page: a.page, fp: p }, dir)
+    const back = () => {
+      if (a.back === 'detail') gotoBack('detail', { id: a.id, from: a.from, page: a.page })
+      else home()
+    }
+    if (ev === GESTURE_LEFT) {
+      if (fp === 0) { toPage(1, 1); return true }
+      return false
+    }
+    if (ev === GESTURE_RIGHT) {
+      if (fp === 1) toPage(0, -1)
+      else back()
+      return true
+    }
+    return false
+  }
+  if (ev !== GESTURE_RIGHT) return false
+  if (n === 'detail') { gotoBack('team', detailBackArg(screen.arg)); return true }
   return n === 'battle' || n === 'catch' || n === 'evolve'
 }
 
@@ -4075,7 +5582,7 @@ function tick() {
       setVisible(screen.ui.toast, false)
     }
     const n = screen.name
-    if (n === 'den' && !slide && pendingToasts.length) {
+    if (n === 'den' && !slide && !screen.ui.resting && pendingToasts.length) {
       toast(pendingToasts.join('\n'), GOLD)
       pendingToasts = []
     }
@@ -4091,7 +5598,10 @@ function tick() {
     }
     // While a slide is running, denIdle would reset the lead's position and
     // make it snap. Leave the moving screen alone until the slide finishes.
-    if (n === 'den' && !slide) denIdle(t)
+    if (n === 'den' && !slide) {
+      tickRest(t)
+      denIdle(t)
+    }
     // elapsed-time check: t % 500 can skip or double-fire when the timer drifts
     if (n === 'den' && !slide && t - lastFacing >= 250) {
       lastFacing = t

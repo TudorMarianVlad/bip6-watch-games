@@ -71,7 +71,7 @@ function howToMeet(id) {
   const s = SPECIES[id]
   const out = []
   if (STARTERS.indexOf(id) >= 0) out.push('Starter choice')
-  if (s.dream) out.push('Rare: a dream visitor after a night with lots of REM sleep')
+  if (s.dream) out.push('Rare: a dream visitor after a night of 7h+ sleep')
   else if (id === 'solarion') out.push('Rare: only between 11:00 and 14:00')
   else if (id === 'boulderon') out.push('Rare: only after 10,000 steps in a day')
   else if (id === 'midnyx') out.push('Rare: only between 23:00 and 01:00')

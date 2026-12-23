@@ -118,7 +118,7 @@ function learnset2(weak, strong, util, sig) {
 // base stats: hp, atk, def, spd. evo / evoLv: what it becomes and when.
 // Evolution lines have three stages: first form -> middle form (Lv 12-16) -> final form (Lv 28).
 // berry: its favourite berry (players find out by trying).
-// time: 'night' = only met between 20:00 and 06:00. dream = only met after a good night's sleep.
+// time: 'night' = only met between 20:00 and 06:00. dream = only met after a night of 7h+ sleep.
 // rare: never in the normal wild mix; legends, the dream visitor and the RARES in index.js.
 // cond: only met while something is true in real life:
 //   'weekend' (Sat / Sun 12:00 - 18:00), 'rain' / 'sun' (today's
@@ -280,6 +280,13 @@ export const BERRIES = [
   { id: 'blue', name: 'Blue Berry', color: 0x4d8dff, full: 35, joy: 5 },
   { id: 'green', name: 'Green Berry', color: 0x6bd65a, full: 35, joy: 5 },
   { id: 'gold', name: 'Gold Berry', color: 0xffc531, full: 60, joy: 12 }
+]
+// treats: extra feed items (bought in the shop, kept in the bag). full/joy as for berries;
+// heal = share of max HP restored (berries heal the usual FEED_HEAL); xp = XP given.
+export const TREATS = [
+  { id: 'stew', name: 'Hearty Stew', color: 0xe8893a, full: 25, joy: 0, heal: 0.5 },
+  { id: 'honey', name: 'Honey Cake', color: 0xffc531, full: 10, joy: 30 },
+  { id: 'biscuit', name: 'Trainer Biscuit', color: 0xc98a4a, full: 10, joy: 5, xp: 40 }
 ]
 export const FAV_FULL_BONUS = 15
 export const FAV_JOY_BONUS = 12
