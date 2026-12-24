@@ -298,7 +298,6 @@ function panel(w, h, opts = {}) {
   cv.rect(0, 0, w, h, r, solid(INK, Math.min(1, a + 0.04)))
   cv.rect(2, 2, w - 4, h - 4, r - 2, solid(edge, a))
   cv.rect(4, 4, w - 8, h - 8, r - 4, vgrad([[0, top], [1, bottom]], 4, h - 4, a))
-  cv.rect(8, 5, w - 16, 2, 1, solid(0xffffff, 0.12))
   return cv
 }
 
@@ -756,6 +755,7 @@ function art() {
   add('pnl_card_sel', panel(118, 186, { r: 18, edge: 0xffd84d, top: 0x4a3f9a, bottom: 0x2a2360 }))
   add('pnl_chip', panel(124, 36, { r: 18 }))
   add('pnl_chip_s', panel(104, 32, { r: 16 }))
+  add('pnl_tab', panel(82, 32, { r: 16 }))
   add('pnl_goal', panel(334, 80))
   add('pnl_goal_hot', panel(334, 80, { edge: 0xffd84d, top: 0x4a3f9a, bottom: 0x2a2360 }))
   add('pnl_badge', panel(162, 62, { r: 14 }))
@@ -765,6 +765,7 @@ function art() {
   add('plate152', plate(152))
   add('plate180', plate(180))
   add('badge', badge(30))
+  add('badge_s', badge(20))
   add('ico_paw', icon('paw'))
   add('ico_charm', icon('charm'))
   // titles
