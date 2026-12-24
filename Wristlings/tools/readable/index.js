@@ -37,8 +37,7 @@ import { ELEMENTS, SHORT, STRONG, MOVES, SPECIES, BOOK, STARTERS, BERRIES, TREAT
 
 // ---------- balance ----------
 const TICK_MS = 50
-const SLIDE_MS = 170 // menu transition: taps are ignored while it runs, so keep it short
-const SLIDE_NAMES = { den: 1, guide: 1, settings: 1, team: 1, detail: 1, feed: 1, book: 1, boss: 1, goals: 1, shop: 1 }
+const TAP_FALLBACK_MS = 110 // acts on a press even when the watch never reports the finger lift
 const READ_ONLY_SCREENS = { guide: 1, book: 1, boss: 1, team: 1, detail: 1 }
 const STEPS_PER_TRACK = 300
 const TRACK_CAP = 6
@@ -102,7 +101,8 @@ const CATCH_GOOD = 0.15
 const CATCH_MAX = 0.9 // never better than this
 const CATCH_OVERLEVEL = 3
 const CATCH_OVERLEVEL_PENALTY = 0.1
-const SAVE_EVERY_MS = 10000
+const SAVE_EVERY_MS = 30000 // periodic save while idle (actions save sooner, onDestroy flushes)
+const SAVE_DELAY_MS = 180 // let the tapped screen paint before writing to storage
 const RESET_CONFIRM_MS = 3000 // Settings > RESET: tap again within this to erase the game
 // rare Wristlings
 const RARE_NOON_CHANCE = 0.08 // Solarion: only between 11:00 and 14:00 (was 0.03)
@@ -297,6 +297,7 @@ for (const t of BADGE_TRACKS) {
   else if (t.stat === 'dual') t.tiers[2] = BOOK.filter((id) => !!SPECIES[id].el2).length
 }
 const BADGES_PER_PAGE = 5
+const BADGE_MAX_TIERS = BADGE_TRACKS.reduce((n, t) => Math.max(n, t.tiers.length), 0)
 
 // ---------- state ----------
 let W = 390
@@ -306,6 +307,7 @@ let st = null
 let storage = null
 let timer = null
 let lastSave = 0
+let saveAt = 0 // nonzero when a save is waiting for the UI to settle
 let lastMinute = 0
 let lastSensor = 0
 let lastHeart = 0
@@ -314,7 +316,6 @@ let step = 'start'
 const notices = [] // messages shown (one screen each) before the den
 let pendingToasts = [] // step rewards waiting for the den to show them
 let screen = { name: '', ws: [], poss: [], taps: [], ui: {} }
-let slide = null // active menu slide: { old, dir, t0 }
 let scrollAnim = null // active guide scroll: { from, to, t0 }
 let lastDrag = 0 // used to ignore a gesture that was really a guide drag
 let badgePage = 0 // current page of the BADGES tab
@@ -564,7 +565,14 @@ function freshState() {
   }
 }
 
+// Writing the whole save blocks the JS thread while flash storage is written, and a tap
+// that rebuilds a screen used to do it before the new screen could appear. Actions only
+// schedule a save; tick() flushes it once the UI has settled (and onDestroy always flushes).
 function save() {
+  saveAt = now() + SAVE_DELAY_MS
+}
+function flushSave() {
+  saveAt = 0
   lastSave = now()
   st.last = lastSave
   syncTeams()
@@ -1314,9 +1322,15 @@ function setBadge(b, n) {
 // a tab chip in the SHOP / GOALS header style: pnl_tab picture, gold label + underline when active
 function tabChip(x, y, w, h, label, on, fn) {
   mkArt(x, y, 'pnl_tab')
-  mkTextS(x, y, w, h, 16, on ? GOLD : LILAC, align.CENTER_H, label)
-  if (on) mkRect(x + 14, y + h + 1, w - 28, 3, GOLD, 1)
+  const text = mkTextS(x, y, w, h, 16, on ? GOLD : LILAC, align.CENTER_H, label)
+  const line = mkRect(x + 14, y + h + 1, w - 28, 3, GOLD, 1)
+  if (!on) setVisible(line, false)
   if (fn) addTap(x, y - 2, w, h + 6, fn)
+  return { text, line }
+}
+function setTabChip(chip, on) {
+  setTextColor(chip.text, on ? GOLD : LILAC)
+  setVisible(chip.line, on)
 }
 
 // the picture behind each screen
@@ -1355,54 +1369,11 @@ function ease(p) {
   return 1 - (1 - p) * (1 - p)
 }
 
-// Move every widget on a screen by the same offset during a transition.
-function moveLayer(s, dx, dy) {
-  if (!s) return
-  dx = Math.round(dx || 0)
-  dy = Math.round(dy || 0)
-  for (const o of s.poss || []) {
-    if (o.bx === undefined || o.v === false) continue
-    setPos(o, o.bx + dx, o.by + dy)
-  }
-}
-
-function slideDistance(axis) {
-  return axis === 'y' ? H : W
-}
-
-function finishSlide() {
-  if (!slide) return
-  moveLayer(screen, 0, 0)
-  clearWidgets(slide.old.ws)
-  slide = null
-}
-
-function tickSlide(t) {
-  if (!slide) return
-  const p = clamp((t - slide.t0) / SLIDE_MS, 0, 1)
-  const e = ease(p)
-  const dist = slideDistance(slide.axis) * slide.dir
-  if (slide.axis === 'y') {
-    moveLayer(slide.old, 0, -dist * e)
-    moveLayer(screen, 0, dist * (1 - e))
-  } else {
-    moveLayer(slide.old, -dist * e, 0)
-    moveLayer(screen, dist * (1 - e), 0)
-  }
-  if (p >= 1) finishSlide()
-}
-
-// Back reverses the way this screen came in.
-function backInfo() {
-  if (!screen || !screen.enterDir) return { dir: -1, axis: 'x' }
-  return { dir: -screen.enterDir, axis: screen.enterAxis || 'x' }
-}
 function gotoBack(name, arg) {
-  const b = backInfo()
-  goto(name, arg, b.dir, b.axis)
+  goto(name, arg)
 }
 
-// Builds a screen without deleting the current one, so two screens can slide.
+// The full-screen touch layer sits on top of each screen so taps use screen coordinates.
 function makeTouchLayer() {
   const touch = createWidget(widget.TEXT, { x: 0, y: 0, w: W, h: H, text: '', text_size: 10, color: BG })
   screen.touch = touch
@@ -1428,8 +1399,8 @@ function raiseTouchLayer() {
   clearWidgets([old])
   screen.ws.push(makeTouchLayer())
 }
-function buildScreen(name, arg, offset, axis) {
-  screen = { name, ws: [], poss: [], taps: [], ui: {}, arg, instant: false, enterDir: 0, enterAxis: 'x' }
+function buildScreen(name, arg) {
+  screen = { name, ws: [], poss: [], taps: [], ui: {}, arg, instant: false }
   // one full-screen picture instead of a fill + shapes: cheap to draw
   if (name === 'den' || name === 'battle') compassOn()
   else compassOff()
@@ -1443,31 +1414,17 @@ function buildScreen(name, arg, offset, axis) {
   screen.toastUntil = 0
   // touch layer stays put so taps always use screen coordinates
   screen.ws.push(makeTouchLayer())
-  if (offset) {
-    if (axis === 'y') moveLayer(screen, 0, offset)
-    else moveLayer(screen, offset, 0)
-  }
   if (!READ_ONLY_SCREENS[name]) save()
 }
 
-function goto(name, arg, dir, axis) {
+// Screens switch immediately. The old slide animation pushed a property update for
+// every widget on BOTH screens on each tick, and ignored taps while it ran; on the
+// watch that made every menu tap feel late.
+function goto(name, arg) {
   step = 'goto ' + name
-  if (slide) finishSlide()
   scrollAnim = null
-  const old = screen
-  // Same-screen rebuilds (page turns, settings toggles) must not re-animate.
-  const animate = old && old.name && old.name !== name && SLIDE_NAMES[old.name] && SLIDE_NAMES[name]
-  if (!animate) {
-    clearScreen()
-    buildScreen(name, arg, 0)
-    return
-  }
-  dir = dir === -1 ? -1 : 1
-  axis = axis === 'y' ? 'y' : 'x'
-  buildScreen(name, arg, slideDistance(axis) * dir, axis)
-  screen.enterDir = dir
-  screen.enterAxis = axis
-  slide = { old, dir, axis, t0: now() }
+  clearScreen()
+  buildScreen(name, arg)
 }
 
 function toast(msg, color) {
@@ -1498,8 +1455,7 @@ function home() {
   })
   if (st.pendingEvo.length) return goto('evolve', st.pendingEvo[0])
   if (notices.length) return goto('notice', notices.shift())
-  const b = backInfo()
-  goto('den', undefined, b.dir, b.axis)
+  goto('den')
 }
 
 // ---------- starter ----------
@@ -2111,7 +2067,7 @@ function claimGoal(weekly, goal) {
   if (r.gold) addGold(r.gold)
   save()
   buzz('mid', 'other')
-  goto('goals', screen.page)
+  updateGoalCards(g, weekly)
   toast('+' + goalRewardText(r) + '!', GOLD)
 }
 // ---------- goal badges: progressive tracks, one badge per tier reached ----------
@@ -4303,66 +4259,173 @@ function buildRewards() {
 }
 
 // ---------- goals (purple star on the den) ----------
+// The three tabs share one screen. Goal cards and the badge rows are built once
+// (badge rows lazily) and then updated in place, so taps and page swipes never
+// delete and recreate dozens of widgets.
 function buildGoals(arg) {
-  const g = syncGoals()
+  const u = screen.ui
   const pages = 3
   const page = clamp(arg || 0, 0, pages - 1)
   screen.page = page
   screen.pages = pages
   mkArtC(2, 't_goals')
   const tabs = ['DAILY', 'WEEKLY', 'BADGES']
-  tabs.forEach((label, i) => {
-    tabChip(55 + i * 99, 44, 82, 32, label, i === page, () => { if (i !== page) goto('goals', i) })
-  })
-  if (page < 2) buildGoalPage(g, page === 1)
-  else buildBadgePage()
+  u.goalTabs = tabs.map((label, i) => tabChip(55 + i * 99, 44, 82, 32, label, i === page, () => {
+    if (i !== screen.page) showGoalsPage(i)
+  }))
+  u.goalCards = null
+  u.badgeRows = null
+  if (page === 2) buildBadgePage()
+  else buildGoalCards()
   mkArtButton(120, 384, 'btn_back_s', () => gotoBack('den'))
 }
 
-function buildGoalPage(g, weekly) {
-  goalList(weekly).forEach((goal, i) => {
+function showGoalsPage(page) {
+  const u = screen.ui
+  page = clamp(page, 0, 2)
+  screen.page = page
+  u.goalTabs.forEach((chip, i) => setTabChip(chip, i === page))
+  let built = false
+  if (page === 2) {
+    if (!u.badgeRows) {
+      buildBadgePage()
+      built = true
+    }
+    setGroupVisible(u.goalWs, false)
+    setGroupVisible(u.badgeWs, true)
+    updateBadgePage()
+  } else {
+    if (!u.goalCards) {
+      buildGoalCards()
+      built = true
+    }
+    setGroupVisible(u.badgeWs, false)
+    setGroupVisible(u.goalWs, true)
+    updateGoalCards(syncGoals(), page === 1)
+  }
+  if (built && screen.touch) raiseTouchLayer()
+}
+function setGroupVisible(ws, on) {
+  if (!ws) return
+  for (const o of ws) setVisible(o, on)
+}
+
+function buildGoalCards() {
+  const u = screen.ui
+  const g = syncGoals()
+  const p0 = screen.poss.length
+  u.goalCards = goalList(false).map((goal, i) => {
     const y = 84 + i * 86
+    const bg = mkArt(28, y, 'pnl_goal')
+    const title = mkTextS(42, y + 8, 208, 24, 18, WHITE, align.LEFT, '')
+    const status = mkTextS(250, y + 8, 98, 24, 14, GOLD, align.RIGHT, '')
+    const bar = mkBar(42, y + 40, 190, 12, goal.color)
+    const prog = mkTextS(238, y + 34, 110, 22, 13, WHITE, align.RIGHT, '')
+    const reward = mkText(42, y + 55, 306, 18, 12, GOLD, align.LEFT, '')
+    addTap(28, y, 334, 80, () => {
+      if (screen.page > 1) return
+      const weekly = screen.page === 1
+      claimGoal(weekly, goalList(weekly)[i])
+    })
+    return { bg, title, status, bar, prog, reward }
+  })
+  u.goalFoot = mkText(30, 346, W - 60, 20, 13, DIM, align.CENTER_H, '')
+  u.goalWs = screen.poss.slice(p0)
+  updateGoalCards(g, screen.page === 1)
+}
+
+function updateGoalCards(g, weekly) {
+  const u = screen.ui
+  if (!u.goalCards || !g) return
+  goalList(weekly).forEach((goal, i) => {
+    const c = u.goalCards[i]
     const prog = goalProgress(g, weekly, goal)
     const done = prog >= goal.target
     const claimed = goalClaimed(g, weekly, goal)
     const ready = done && !claimed
-    mkArt(28, y, ready ? 'pnl_goal_hot' : 'pnl_goal')
-    mkTextS(42, y + 8, 208, 24, 18, claimed ? LILAC : WHITE, align.LEFT, goal.text)
-    if (ready) mkTextS(250, y + 8, 98, 24, 14, GOLD, align.RIGHT, 'CLAIM!')
-    else if (claimed) mkTextS(250, y + 8, 98, 24, 14, GREEN, align.RIGHT, 'DONE')
-    const bar = mkBar(42, y + 40, 190, 12, goal.color)
-    setBar(bar, prog / goal.target, claimed ? GREEN : ready ? GOLD : goal.color)
-    mkTextS(238, y + 34, 110, 22, 13, claimed ? GREEN : WHITE, align.RIGHT, fmt(prog) + '/' + fmt(goal.target))
-    mkText(42, y + 55, 306, 18, 12, claimed ? DIM : GOLD, align.LEFT, 'Reward: ' + goalRewardText(goal.reward))
-    addTap(28, y, 334, 80, () => claimGoal(weekly, goal))
+    setSrc(c.bg, artSrc(ready ? 'pnl_goal_hot' : 'pnl_goal'))
+    setText(c.title, goal.text)
+    setTextColor(c.title, claimed ? LILAC : WHITE)
+    const status = ready ? 'CLAIM!' : claimed ? 'DONE' : ''
+    setVisible(c.status, !!status)
+    if (status) {
+      setText(c.status, status)
+      setTextColor(c.status, ready ? GOLD : GREEN)
+    }
+    setBar(c.bar, prog / goal.target, claimed ? GREEN : ready ? GOLD : goal.color)
+    setText(c.prog, fmt(prog) + '/' + fmt(goal.target))
+    setTextColor(c.prog, claimed ? GREEN : WHITE)
+    setText(c.reward, 'Reward: ' + goalRewardText(goal.reward))
+    setTextColor(c.reward, claimed ? DIM : GOLD)
   })
-  mkText(30, 346, W - 60, 20, 13, DIM, align.CENTER_H, weekly ? 'New weekly goals on Monday' : 'New daily goals at midnight')
+  setText(u.goalFoot, weekly ? 'New weekly goals on Monday' : 'New daily goals at midnight')
 }
 
 function buildBadgePage() {
+  const u = screen.ui
+  const pages = Math.max(1, Math.ceil(BADGE_TRACKS.length / BADGES_PER_PAGE))
+  badgePage = clamp(badgePage, 0, pages - 1)
+  const p0 = screen.poss.length
+  // header: how many badges are unlocked and which page (swipe left/right to turn the pages)
+  u.badgeHead = mkTextS(20, 80, W - 40, 18, 13, GOLD, align.CENTER_H, '')
+  u.badgeRows = []
+  for (let i = 0; i < BADGES_PER_PAGE; i++) {
+    const x = 28
+    const y = 98 + i * 57
+    const bg = mkArt(x, y, 'pnl_row_s')
+    const star = mkArt(x + 8, y + 15, 'ico_star_off')
+    const name = mkText(x + 40, y + 5, 170, 20, 14, WHITE, align.LEFT, '')
+    const val = mkText(x + 216, y + 5, 102, 20, 14, WHITE, align.RIGHT, '')
+    const tiers = []
+    for (let k = 0; k < BADGE_MAX_TIERS; k++) tiers.push(mkText(x + 40, y + 28, 52, 20, 12, DIM, align.CENTER_H, ''))
+    u.badgeRows.push({ bg, star, name, val, tiers })
+  }
+  u.badgeWs = screen.poss.slice(p0)
+  updateBadgePage()
+}
+
+function updateBadgePage() {
+  const u = screen.ui
+  if (!u.badgeRows) return
   const { done, total } = badgeTotals()
   const pages = Math.max(1, Math.ceil(BADGE_TRACKS.length / BADGES_PER_PAGE))
   badgePage = clamp(badgePage, 0, pages - 1)
-  // header: how many badges are unlocked and which page (swipe left/right to turn the pages)
-  mkTextS(20, 80, W - 40, 18, 13, GOLD, align.CENTER_H, 'BADGES ' + done + '/' + total + '   PAGE ' + (badgePage + 1) + '/' + pages)
+  setText(u.badgeHead, 'BADGES ' + done + '/' + total + '   PAGE ' + (badgePage + 1) + '/' + pages)
   const start = badgePage * BADGES_PER_PAGE
-  BADGE_TRACKS.slice(start, start + BADGES_PER_PAGE).forEach((t, i) => {
-    const x = 28
-    const y = 98 + i * 57
+  for (let i = 0; i < u.badgeRows.length; i++) {
+    const row = u.badgeRows[i]
+    const t = BADGE_TRACKS[start + i]
+    const show = !!t
+    setVisible(row.bg, show)
+    setVisible(row.star, show)
+    setVisible(row.name, show)
+    setVisible(row.val, show)
+    if (!show) {
+      for (const o of row.tiers) setVisible(o, false)
+      continue
+    }
     const val = badgeTrackValue(t)
     const unlocked = badgeTrackUnlocked(t, val)
     const n = t.tiers.length
-    mkArt(x, y, 'pnl_row_s')
-    mkArt(x + 8, y + 15, unlocked ? 'ico_star' : 'ico_star_off')
-    mkTextS(x + 40, y + 5, 170, 20, 14, unlocked ? WHITE : LILAC, align.LEFT, t.name)
-    mkTextS(x + 216, y + 5, 102, 20, 14, unlocked ? GOLD : WHITE, align.RIGHT, fmt(val))
+    setSrc(row.star, artSrc(unlocked ? 'ico_star' : 'ico_star_off'))
+    setText(row.name, t.name)
+    setTextColor(row.name, unlocked ? WHITE : LILAC)
+    setText(row.val, fmt(val))
+    setTextColor(row.val, unlocked ? GOLD : WHITE)
     // tier thresholds: gold = reached, white = next tier, dim = still to go
     const slotW = Math.min(52, Math.floor(272 / n))
-    t.tiers.forEach((at, k) => {
-      const color = k < unlocked ? GOLD : k === unlocked ? WHITE : DIM
-      mkTextS(x + 40 + k * slotW, y + 28, slotW, 20, 12, color, align.CENTER_H, badgeTierLabel(t, at))
-    })
-  })
+    for (let k = 0; k < row.tiers.length; k++) {
+      const o = row.tiers[k]
+      const on = k < n
+      setVisible(o, on)
+      if (!on) continue
+      const tx = 68 + k * slotW
+      setTextStyle(o, { x: tx, w: slotW })
+      if (o.sh) setTextStyle(o.sh, { x: tx + 1, w: slotW })
+      setText(o, badgeTierLabel(t, t.tiers[k]))
+      setTextColor(o, k < unlocked ? GOLD : k === unlocked ? WHITE : DIM)
+    }
+  }
 }
 
 // one creature's page, on top of the grid (a tap anywhere closes it)
@@ -5317,7 +5380,7 @@ function animateGuideScroll(deltaLines) {
 }
 
 function tickScroll(t) {
-  if (slide || screen.name !== 'guide' || !scrollAnim) return
+  if (screen.name !== 'guide' || !scrollAnim) return
   const p = clamp((t - scrollAnim.t0) / 220, 0, 1)
   setGuideScroll(scrollAnim.from + (scrollAnim.to - scrollAnim.from) * ease(p))
   if (p >= 1) scrollAnim = null
@@ -5385,8 +5448,9 @@ const SCREENS = {
 
 // ---------- input ----------
 // A tap fires when the finger lifts (so a swipe that starts on a button does
-// not press it). Watches that never report finger-lift fall back to firing
-// 350 ms after touch-down. The catch screen fires on touch-down for timing.
+// not press it). Watches that never report finger-lift act on the press after
+// a very short wait (TAP_FALLBACK_MS), and any MOVE beyond a few pixels cancels
+// that wait. The catch screen fires on touch-down for timing.
 // On the guide, MOVE events drag the document and swipes scroll a chunk.
 let down = null
 let liftSeen = false // true once this watch has reported a finger lift
@@ -5394,7 +5458,6 @@ let lastMoveAt = 0
 
 function onDown(e) {
   try {
-    if (slide) return
     if (!e || typeof e.x !== 'number') return
     lastMoveAt = 0
     if (screen.instant) return fireTap(e.x, e.y)
@@ -5411,16 +5474,20 @@ function onDown(e) {
 }
 function onMove(e) {
   try {
-    if (slide || !down || down.scr !== screen) return
-    if (screen.name !== 'guide' || !e) return
-    const t = now()
-    if (t - lastMoveAt < 40) return
-    lastMoveAt = t
+    if (!down || down.scr !== screen || !e) return
     const px = typeof e.x === 'number' ? e.x : e.pos_x
     const py = typeof e.y === 'number' ? e.y : e.pos_y
     if (typeof py !== 'number') return
-    const dy = down.y - py
     const dx = typeof px === 'number' ? Math.abs(px - down.x) : 0
+    if (screen.name !== 'guide') {
+      // a real drag is a swipe, not a tap: cancel the press-to-act fallback
+      if (Math.abs(py - down.y) > 10 || dx > 10) down.dragged = true
+      return
+    }
+    const t = now()
+    if (t - lastMoveAt < 40) return
+    lastMoveAt = t
+    const dy = down.y - py
     if (!down.dragged && (Math.abs(dy) < 8 || Math.abs(dy) < dx)) return
     const dt = Math.max(1, t - down.lastT)
     down.vy = (down.lastY - py) / dt
@@ -5457,7 +5524,6 @@ function onUp(e) {
   }
 }
 function fireTap(x, y) {
-  if (slide) return
   // the short den REST nap ignores taps until it finishes
   if (screen.name === 'den' && screen.ui.resting) return
   // the battle stats overlay: any tap closes it
@@ -5516,7 +5582,6 @@ function fireTap(x, y) {
 
 function onSwipe(ev) {
   down = null
-  if (slide) return true
   if (now() - lastDrag < 250) return true
   const n = screen.name
   if (n === 'guide') {
@@ -5566,12 +5631,12 @@ function onSwipe(ev) {
       const pages = Math.max(1, Math.ceil(BADGE_TRACKS.length / BADGES_PER_PAGE))
       if (ev === GESTURE_LEFT) {
         badgePage = (badgePage + 1) % pages
-        goto('goals', 2, 1)
+        updateBadgePage()
         return true
       }
       if (ev === GESTURE_RIGHT) {
         badgePage = (badgePage + pages - 1) % pages
-        goto('goals', 2, -1)
+        updateBadgePage()
         return true
       }
       return false
@@ -5651,12 +5716,12 @@ function onSwipe(ev) {
 function tick() {
   try {
     const t = now()
-    tickSlide(t)
     tickScroll(t)
-    if (down && !liftSeen && t - (down.dragged ? lastDrag : down.t) > 350) {
+    // Watches without finger-lift events: act on the press quickly, not 350 ms later.
+    if (down && !liftSeen && !down.dragged && t - down.t > TAP_FALLBACK_MS) {
       const d = down
       down = null
-      if (d.scr === screen && !d.dragged) fireTap(d.x, d.y)
+      if (d.scr === screen) fireTap(d.x, d.y)
     }
     if (screen.toastUntil && t > screen.toastUntil) {
       screen.toastUntil = 0
@@ -5664,7 +5729,7 @@ function tick() {
       setVisible(screen.ui.toast, false)
     }
     const n = screen.name
-    if (n === 'den' && !slide && !screen.ui.resting && pendingToasts.length) {
+    if (n === 'den' && !screen.ui.resting && pendingToasts.length) {
       toast(pendingToasts.join('\n'), GOLD)
       pendingToasts = []
     }
@@ -5678,16 +5743,14 @@ function tick() {
       passTime(t - lastMinute, n === 'battle' || n === 'catch') // no healing mid-fight
       lastMinute = t
     }
-    // While a slide is running, denIdle would reset the lead's position and
-    // make it snap. Leave the moving screen alone until the slide finishes.
-    if (n === 'den' && !slide) {
+    if (n === 'den') {
       tickRest(t)
       denIdle(t)
-    }
-    // elapsed-time check: t % 500 can skip or double-fire when the timer drifts
-    if (n === 'den' && !slide && t - lastFacing >= 250) {
-      lastFacing = t
-      updateFacing()
+      // elapsed-time check: a modulo can skip or double-fire when the timer drifts
+      if (t - lastFacing >= 400) {
+        lastFacing = t
+        updateFacing()
+      }
     }
     if (n === 'den' && t - lastSensor >= 5000) {
       lastSensor = t
@@ -5696,9 +5759,9 @@ function tick() {
         lastHeart = t
         updateHeart()
       }
-      if (!slide) updateDen()
+      updateDen()
     }
-    if (t - lastSave >= SAVE_EVERY_MS) save()
+    if ((saveAt && t >= saveAt) || t - lastSave >= SAVE_EVERY_MS) flushSave()
   } catch (e) {
     if (timer !== null) clearInterval(timer)
     timer = null
@@ -5736,8 +5799,8 @@ Page({
       step = 'load'
       // forget any screen left over from an earlier run of this page
       screen = { name: '', ws: [], poss: [], taps: [], ui: {}, root: null }
-      slide = null
       scrollAnim = null
+      saveAt = 0
       lastDrag = 0
       notices.length = 0
       weatherCache = { t: 0, kind: null }
@@ -5746,6 +5809,7 @@ Page({
       st = load()
       const t = now()
       if (st.last) passTime(t - st.last)
+      lastSave = t
       lastMinute = t
       lastSensor = t
       if (st.started) {
@@ -5773,6 +5837,6 @@ Page({
     } catch (e) {
       // nothing to undo
     }
-    if (st) save()
+    if (st) flushSave()
   }
 })
