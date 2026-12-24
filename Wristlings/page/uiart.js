@@ -101,6 +101,7 @@ export const ART = {
   "t_swap":[120,41],
   "t_book":[110,41],
   "t_goals":[136,41],
+  "t_shop":[242,41],
   "t_catch":[165,47],
   "t_evolution":[219,39],
   "t_stats":[121,37],

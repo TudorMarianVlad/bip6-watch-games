@@ -1311,6 +1311,13 @@ function setBadge(b, n) {
   setVisible(b.badgeTxt, show)
   if (show) setText(b.badgeTxt, n > 99 ? '99' : String(n))
 }
+// a tab chip in the SHOP / GOALS header style: pnl_tab picture, gold label + underline when active
+function tabChip(x, y, w, h, label, on, fn) {
+  mkArt(x, y, 'pnl_tab')
+  mkTextS(x, y, w, h, 16, on ? GOLD : LILAC, align.CENTER_H, label)
+  if (on) mkRect(x + 14, y + h + 1, w - 28, 3, GOLD, 1)
+  if (fn) addTap(x, y - 2, w, h + 6, fn)
+}
 
 // the picture behind each screen
 function bgFor(name) {
@@ -4305,14 +4312,11 @@ function buildGoals(arg) {
   mkArtC(2, 't_goals')
   const tabs = ['DAILY', 'WEEKLY', 'BADGES']
   tabs.forEach((label, i) => {
-    const x = 30 + i * 112
-    mkRect(x, 44, 106, 26, i === page ? 0x8a5ad8 : 0x2a2350, 13)
-    mkTextS(x, 44, 106, 26, 14, i === page ? WHITE : LILAC, align.CENTER_H, label)
-    addTap(x, 42, 106, 30, () => { if (i !== page) goto('goals', i) })
+    tabChip(55 + i * 99, 44, 82, 32, label, i === page, () => { if (i !== page) goto('goals', i) })
   })
   if (page < 2) buildGoalPage(g, page === 1)
   else buildBadgePage()
-  mkArtButton(95, 384, 'btn_back', () => gotoBack('den'))
+  mkArtButton(120, 384, 'btn_back_s', () => gotoBack('den'))
 }
 
 function buildGoalPage(g, weekly) {
@@ -4339,22 +4343,12 @@ function buildBadgePage() {
   const { done, total } = badgeTotals()
   const pages = Math.max(1, Math.ceil(BADGE_TRACKS.length / BADGES_PER_PAGE))
   badgePage = clamp(badgePage, 0, pages - 1)
-  // header: PREV, how many badges are unlocked, NEXT
-  mkTextS(14, 72, 64, 20, 12, LILAC, align.CENTER_H, 'PREV')
-  addTap(10, 70, 72, 24, () => {
-    badgePage = (badgePage + pages - 1) % pages
-    goto('goals', 2)
-  })
-  mkTextS(86, 72, 218, 20, 13, GOLD, align.CENTER_H, 'BADGES ' + done + '/' + total + '   PAGE ' + (badgePage + 1) + '/' + pages)
-  mkTextS(312, 72, 64, 20, 12, LILAC, align.CENTER_H, 'NEXT')
-  addTap(308, 70, 72, 24, () => {
-    badgePage = (badgePage + 1) % pages
-    goto('goals', 2)
-  })
+  // header: how many badges are unlocked and which page (swipe left/right to turn the pages)
+  mkTextS(20, 80, W - 40, 18, 13, GOLD, align.CENTER_H, 'BADGES ' + done + '/' + total + '   PAGE ' + (badgePage + 1) + '/' + pages)
   const start = badgePage * BADGES_PER_PAGE
   BADGE_TRACKS.slice(start, start + BADGES_PER_PAGE).forEach((t, i) => {
     const x = 28
-    const y = 92 + i * 58
+    const y = 98 + i * 57
     const val = badgeTrackValue(t)
     const unlocked = badgeTrackUnlocked(t, val)
     const n = t.tiers.length
@@ -4437,9 +4431,9 @@ function closeBookInfo() {
 // ---------- shop: the SHOP / BAG screen (gold coin on the den = SHOP, swipe left = BAG) ----------
 // One screen, two tabs; 4 rows per page on pnl_row; only the active tab and page are
 // built. The confirm panel and the Wristling picker are lazy overlays built once.
-const SHOP_ROW_Y = 50
+const SHOP_ROW_Y = 88
 const SHOP_ROW_H = 76
-const SHOP_ROWS_PER_PAGE = 4
+const SHOP_ROWS_PER_PAGE = 3
 
 function bagOwned() {
   return SHOP_ITEMS.filter((it) => {
@@ -4480,19 +4474,17 @@ function buildShop(arg) {
   u.tab = tab
   u.qty = {} // x1 / x5 choice per berry row
   u.rows = []
-  // header: SHOP / GOLD / BAG, centered as a group. SHOP and BAG use the smaller
-  // chip so the rounded screen corners never clip them; GOLD sits in the middle.
+  mkArtC(2, 't_shop')
+  // header below the title: SHOP / GOLD / BAG, centered as a group. SHOP and BAG use the
+  // smaller chip so the rounded screen corners never clip them; GOLD sits in the middle.
   const tabs = [['shop', 'SHOP', 55, 82], ['bag', 'BAG', 253, 82]]
   tabs.forEach(([t, label, x, w]) => {
-    mkArt(x, 8, 'pnl_tab')
-    mkTextS(x, 8, w, 32, 16, t === tab ? GOLD : LILAC, align.CENTER_H, label)
-    if (t === tab) mkRect(x + 14, 41, w - 28, 3, GOLD, 1)
-    addTap(x, 6, w, 38, () => { if (t !== tab) goto('shop', { tab: t, page: 0 }, t === 'bag' ? 1 : -1) })
+    tabChip(x, 44, w, 32, label, t === tab, () => { if (t !== tab) goto('shop', { tab: t, page: 0 }, t === 'bag' ? 1 : -1) })
   })
-  mkArt(143, 8, 'pnl_chip_s')
-  mkTextS(143, 8, 104, 32, 15, GOLD, align.CENTER_H, 'GOLD ' + fmt(st.gold || 0))
+  mkArt(143, 44, 'pnl_chip_s')
+  mkTextS(143, 44, 104, 32, 15, GOLD, align.CENTER_H, 'GOLD ' + fmt(st.gold || 0))
   // pager line and BACK share the same place on every page
-  if (pages > 1) mkText(30, 352, W - 60, 18, 12, DIM, align.CENTER_H, 'swipe for more  ·  ' + (page + 1) + ' / ' + pages)
+  if (pages > 1) mkText(30, 334, W - 60, 18, 12, DIM, align.CENTER_H, 'swipe for more  ·  ' + (page + 1) + ' / ' + pages)
   mkArtButton(120, 380, 'btn_back_s', () => gotoBack('den'))
 
   if (!list.length) {
@@ -5569,12 +5561,23 @@ function onSwipe(ev) {
     return false
   }
   if (n === 'goals') {
-    if (ev === GESTURE_LEFT && screen.pages > 1) { goto('goals', (screen.page + 1) % screen.pages, 1); return true }
-    if (ev === GESTURE_RIGHT) {
-      if (screen.page > 0) goto('goals', screen.page - 1, -1)
-      else gotoBack('den')
-      return true
+    // tabs only change by tap; on the BADGES tab, swipe left/right to turn the badge pages
+    if (screen.page === 2) {
+      const pages = Math.max(1, Math.ceil(BADGE_TRACKS.length / BADGES_PER_PAGE))
+      if (ev === GESTURE_LEFT) {
+        badgePage = (badgePage + 1) % pages
+        goto('goals', 2, 1)
+        return true
+      }
+      if (ev === GESTURE_RIGHT) {
+        badgePage = (badgePage + pages - 1) % pages
+        goto('goals', 2, -1)
+        return true
+      }
+      return false
     }
+    // on DAILY / WEEKLY, right still backs out to the den (left does nothing)
+    if (ev === GESTURE_RIGHT) { gotoBack('den'); return true }
     return false
   }
   if (n === 'boss' && (ev === GESTURE_LEFT || ev === GESTURE_RIGHT)) { home(); return true }

@@ -27,28 +27,82 @@ if (!fs.existsSync(path.join(pageDir, 'index.js'))) {
 }
 
 // ---------- bundle the page and its local imports ----------
-const IMPORT_RE = /^\s*import\s*\{([\s\S]*?)\}\s*from\s*['"]([^'"]+)['"];?\s*$/gm
 const zosNames = new Set()
 const done = new Set()
 const chunks = []
-function bundle(file) {
-  if (done.has(file)) return
-  done.add(file)
-  let src = fs.readFileSync(file, 'utf8')
-  src = src.replace(IMPORT_RE, (m, names, from) => {
-    if (from.startsWith('.')) {
-      let dep = path.join(path.dirname(file), from)
-      if (!dep.endsWith('.js')) dep += '.js'
-      bundle(dep)
-    } else {
-      names.split(',').map((n) => n.trim().split(/\s+as\s+/).pop()).filter(Boolean).forEach((n) => zosNames.add(n))
+let esbuild = null
+try {
+  esbuild = require(require.resolve('esbuild', { paths: [gameDir, root] }))
+} catch (e) {}
+if (esbuild) {
+  // Minified games have several imports on one line and short renamed variables, so the
+  // text-only bundler below cannot merge their files. Use the real bundler when available.
+  const ZOS_IMPORT = /import\s*\{([^}]*)\}\s*from\s*['"]@zos\/[^'"]+['"];?/g
+  const bindings = (names) =>
+    names
+      .split(',')
+      .map((n) => {
+        const p = n.trim().split(/\s+as\s+/)
+        if (!p[0]) return ''
+        zosNames.add(p[0])
+        return p[1] ? p[0] + ': ' + p[1] : p[0]
+      })
+      .filter(Boolean)
+      .join(', ')
+  const built = (() => {
+    // esbuild's sync API has no plugins: transform the page's JS files in a temp copy,
+    // then let esbuild bundle that real module graph (minified names stay scoped).
+    const os = require('os')
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bip6-preview-'))
+    try {
+      const copyDir = (from, to) => {
+        fs.mkdirSync(to, { recursive: true })
+        for (const f of fs.readdirSync(from)) {
+          const src = path.join(from, f)
+          const dst = path.join(to, f)
+          if (fs.statSync(src).isDirectory()) copyDir(src, dst)
+          else if (/\.js$/.test(f)) {
+            let code = fs.readFileSync(src, 'utf8')
+            code = code.replace(ZOS_IMPORT, (m, names) => 'const { ' + bindings(names) + ' } = __zos;')
+            fs.writeFileSync(dst, code)
+          }
+        }
+      }
+      copyDir(pageDir, tmp)
+      return esbuild.buildSync({
+        entryPoints: [path.join(tmp, 'index.js')],
+        bundle: true,
+        format: 'iife',
+        platform: 'neutral',
+        write: false,
+        logLevel: 'silent'
+      })
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
     }
-    return ''
-  })
-  src = src.replace(/^export\s+default\s+/gm, '').replace(/^export\s+(const|let|var|function|class)\s/gm, '$1 ')
-  chunks.push('// ---- ' + path.relative(gameDir, file) + ' ----\n' + src)
+  })()
+  chunks.push('// ---- bundled with esbuild ----\n' + built.outputFiles[0].text)
+} else {
+  const IMPORT_RE = /^\s*import\s*\{([\s\S]*?)\}\s*from\s*['"]([^'"]+)['"];?\s*$/gm
+  function bundle(file) {
+    if (done.has(file)) return
+    done.add(file)
+    let src = fs.readFileSync(file, 'utf8')
+    src = src.replace(IMPORT_RE, (m, names, from) => {
+      if (from.startsWith('.')) {
+        let dep = path.join(path.dirname(file), from)
+        if (!dep.endsWith('.js')) dep += '.js'
+        bundle(dep)
+      } else {
+        names.split(',').map((n) => n.trim().split(/\s+as\s+/).pop()).filter(Boolean).forEach((n) => zosNames.add(n))
+      }
+      return ''
+    })
+    src = src.replace(/^export\s+default\s+/gm, '').replace(/^export\s+(const|let|var|function|class)\s/gm, '$1 ')
+    chunks.push('// ---- ' + path.relative(gameDir, file) + ' ----\n' + src)
+  }
+  bundle(path.join(pageDir, 'index.js'))
 }
-bundle(path.join(pageDir, 'index.js'))
 
 // ---------- embed the images ----------
 const assetDir = path.join(gameDir, 'assets', 'default.s')
@@ -322,6 +376,7 @@ ${runtime.replace('__GAME__', JSON.stringify(game)).replace('__IMAGES__', JSON.s
 // the game runs in its own function scope so its names never clash with the preview's
 // (a plain { } block is not enough: function declarations inside it leak to the global scope)
 ${stubs}
+const __zos = { ${[...zosNames].join(', ')} };
 ${chunks.join('\n')}
 })()
 ${view}
